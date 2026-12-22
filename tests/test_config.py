@@ -74,6 +74,13 @@ def test_the_hash_ignores_key_order_comments_and_number_style() -> None:
     assert config_hash(parse_config(shuffled, RunConfig)) == config_hash(config)
 
 
+def test_in_a_grid_the_hash_does_depend_on_how_a_number_is_written() -> None:
+    """A custom strategy can treat 30 and 30.0 differently, so they aren't the same study."""
+    whole = parse_config(WALK, WalkForwardConfig)
+    point = parse_config(WALK.replace("[30, 90]", "[30.0, 90]"), WalkForwardConfig)
+    assert config_hash(whole) != config_hash(point)
+
+
 def test_the_hash_changes_with_any_value_and_is_fixed_across_machines() -> None:
     config = parse_config(RUN, RunConfig)
     other = config.model_copy(update={"seed": 8})

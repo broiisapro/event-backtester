@@ -305,8 +305,10 @@ def to_yaml(config: BaseModel) -> str:
 def config_hash(config: BaseModel) -> str:
     """SHA-256 of the settings, defaults included, as JSON with sorted keys.
 
-    Comments and key order don't change it, and neither does 10 or 10.0. A new setting
-    does, even at its default, because the file then means something more.
+    Comments and key order don't change it. Neither does writing 10 or 10.0, except in a
+    grid and in the ``params`` of a custom strategy: those values keep the type they are
+    written with, and a strategy can treat the two differently. A new setting changes the
+    hash even at its default, because the file then means something more.
     """
     text = json.dumps(
         config.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
