@@ -19,6 +19,7 @@ from evbt.eval.metrics import (
     round_trips,
 )
 from evbt.schemas import EQUITY, TRADES, SchemaError
+from tests.support.fake_run import fake_run
 
 DAY = 86_400_000_000
 
@@ -241,6 +242,36 @@ def test_a_fill_through_zero_ends_one_trip_and_starts_the_next() -> None:
     trips = round_trips(trades)
     # A third of the fee of 3 belongs to the sale that closed, the rest to the new short.
     assert trips.select("side", "pnl", "days").rows() == [("long", 9.0, 4.0), ("short", 37.0, 2.0)]
+
+
+def test_round_trips_add_up_to_what_the_account_gained() -> None:
+    result = fake_run()
+    last = result.ledger.filter(pl.col("ts") == result.ledger["ts"].max(), kind="mark")
+    fills = result.trades.height
+    closing = pl.DataFrame(
+        [
+            {
+                "fill_id": fills + i,
+                "order_id": fills + i,
+                "symbol": row["symbol"],
+                "side": "sell" if row["position"] > 0 else "buy",
+                "qty": abs(row["position"]),
+                "price": row["price"],
+                "ref_price": row["price"],
+                "fee": Decimal(0),
+                "order_ts": row["ts"],
+                "exec_ts": row["ts"],
+                "ts": row["ts"],
+            }
+            for i, row in enumerate(last.iter_rows(named=True), start=1)
+        ],
+        schema=TRADES,
+    )
+    assert closing.height > 0
+    trips = round_trips(pl.concat([result.trades, closing]))
+    assert trips.height > 10
+    gained = float(result.equity["equity"][-1] - result.equity["equity"][0])
+    assert trips["pnl"].sum() == pytest.approx(gained, abs=1e-6)
 
 
 def test_hit_rate_counts_fees_and_leaves_out_what_is_still_open() -> None:
