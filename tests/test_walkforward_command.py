@@ -1,5 +1,6 @@
 """``evbt walkforward``: from a study file to a folder, and back."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -68,6 +69,18 @@ def test_every_setting_tried_counts_in_the_deflated_sharpe(folder: Path) -> None
     assert deflated.sharpe == metrics.sharpe_per_bar
 
 
+def test_settings_of_earlier_studies_raise_the_bar(folder: Path) -> None:
+    saved = load_study(folder / "wf")
+    config = saved.config.model_copy(update={"earlier_trials": 14})
+    _, alone = judge(saved)
+    _, later = judge(replace(saved, config=config))
+    assert alone is not None
+    assert later is not None
+    assert later.n_trials == 20
+    assert later.threshold > alone.threshold
+    assert later.probability < alone.probability
+
+
 def test_a_study_file_changed_afterwards_is_noticed(folder: Path, tmp_path: Path) -> None:
     for file in (folder / "wf").iterdir():
         (tmp_path / file.name).write_bytes(file.read_bytes())
@@ -81,6 +94,7 @@ def test_a_study_file_changed_afterwards_is_noticed(folder: Path, tmp_path: Path
     ("old", "new", "code", "message"),
     [
         ("fee_fixed: 0.0", "fee_fixed: 1.0", 2, "cost table"),
+        ("delay_bars: 0", "delay_bars: 1", 2, "delay_bars"),
         ("fee_bps: 10.0", "fee_bsp: 10.0", 2, "did you mean 'fee_bps'"),
         ("days: 1296", "days: 300", 1, "no window fits"),
     ],
