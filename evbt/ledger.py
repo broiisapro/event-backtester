@@ -82,7 +82,7 @@ class _Holding(NamedTuple):
 _FLAT = _Holding(_ZERO, _ZERO)
 
 
-class ExactLedger:
+class CashLedger:
     """Cash, positions at average cost, and gains, for long and short positions.
 
     A holding keeps its total cost, not its average, because an average has to be

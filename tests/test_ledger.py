@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 
 from evbt import schemas
 from evbt.events import FillEvent, Side
-from evbt.ledger import ExactLedger
+from evbt.ledger import CashLedger
 from evbt.protocols import Ledger, LedgerError, LedgerSnapshot
 from evbt.schemas import check_table
 
@@ -53,7 +53,7 @@ def last(table: pl.DataFrame, *columns: str) -> tuple[object, ...]:
 
 
 def test_a_long_position() -> None:
-    ledger = ExactLedger(10_000)
+    ledger = CashLedger(10_000)
 
     # 10 x 100 = 1000 paid, and a fee of 1.
     ledger.apply_fill(fill(1, 10, "buy", 10, 100, fee=1))
@@ -72,7 +72,7 @@ def test_a_long_position() -> None:
 
 
 def test_short_position_pnl_sign() -> None:
-    ledger = ExactLedger(10_000)
+    ledger = CashLedger(10_000)
 
     # Selling 10 at 100 brings in 1000, less a fee of 1. The debt is 10 units.
     ledger.apply_fill(fill(1, 10, "sell", 10, 100, fee=1))
@@ -96,7 +96,7 @@ def test_short_position_pnl_sign() -> None:
 
 
 def test_a_partial_close_keeps_the_average_cost() -> None:
-    ledger = ExactLedger(10_000)
+    ledger = CashLedger(10_000)
 
     # 10 at 100 and 10 at 130 cost 2300 together: 115 each.
     ledger.apply_fill(fill(1, 10, "buy", 10, 100))
@@ -113,7 +113,7 @@ def test_a_partial_close_keeps_the_average_cost() -> None:
 
 
 def test_a_trade_that_crosses_zero() -> None:
-    ledger = ExactLedger(10_000)
+    ledger = CashLedger(10_000)
 
     # Long 4 at 50. Selling 10 at 60 closes them for 4 x (60 - 50) and opens 6 short at 60.
     ledger.apply_fill(fill(1, 10, "buy", 4, 50))
@@ -135,7 +135,7 @@ def test_a_trade_that_crosses_zero() -> None:
 
 
 def test_fees_applied_once_per_fill() -> None:
-    ledger = ExactLedger(1000)
+    ledger = CashLedger(1000)
     ledger.apply_fill(fill(1, 10, "buy", 1, 100, fee=2))
     ledger.apply_fill(fill(2, 10, "sell", 1, 100, fee=3))
     ledger.mark(10, {"A": 100})
@@ -156,7 +156,7 @@ def test_fees_applied_once_per_fill() -> None:
 
 
 def test_rows_say_what_changed_and_what_the_account_is_afterwards() -> None:
-    ledger = ExactLedger(1000)
+    ledger = CashLedger(1000)
     ledger.mark(5, {"B": 10})
     ledger.apply_fill(fill(1, 10, "buy", 2, 20, symbol="B", ref_price=19.9))
     ledger.apply_fill(fill(2, 10, "sell", 1, 50, symbol="A"))
@@ -176,7 +176,7 @@ def test_rows_say_what_changed_and_what_the_account_is_afterwards() -> None:
 
 
 def test_exposure_is_empty_when_there_is_no_equity_left() -> None:
-    ledger = ExactLedger(100)
+    ledger = CashLedger(100)
     ledger.apply_fill(fill(1, 10, "sell", 1, 100))
     ledger.mark(10, {"A": 200})
     ledger.mark(20, {"A": 300})
@@ -187,7 +187,7 @@ def test_exposure_is_empty_when_there_is_no_equity_left() -> None:
 
 
 def test_very_large_amounts_stay_exact() -> None:
-    ledger = ExactLedger(0)
+    ledger = CashLedger(0)
     ledger.apply_fill(fill(1, 10, "buy", 123_456_789_012.125, 7_654_321.123456789))
     ledger.mark(10, {"A": 7_654_321.123456789})
     equity = ledger.tables()[0]
@@ -199,14 +199,14 @@ def test_very_large_amounts_stay_exact() -> None:
 
 def test_empty_tables_have_the_agreed_columns() -> None:
     for table, schema in zip(
-        ExactLedger(1).tables(), (schemas.EQUITY, schemas.TRADES, schemas.LEDGER), strict=True
+        CashLedger(1).tables(), (schemas.EQUITY, schemas.TRADES, schemas.LEDGER), strict=True
     ):
         assert table.is_empty()
         check_table(table, schema)
 
 
 def test_a_row_cannot_be_changed_after_it_is_written() -> None:
-    ledger = ExactLedger(1000)
+    ledger = CashLedger(1000)
     ledger.apply_fill(fill(1, 10, "buy", 1, 100))
     ledger.mark(10, {"A": 100})
     before = ledger.tables()
@@ -227,7 +227,7 @@ def test_a_row_cannot_be_changed_after_it_is_written() -> None:
 
 
 def test_a_snapshot_stays_as_it_was() -> None:
-    ledger: Ledger = ExactLedger(1000)
+    ledger: Ledger = CashLedger(1000)
     empty = ledger.snapshot()
     assert empty == LedgerSnapshot(ts=None, cash=D(1000), equity=D(1000), positions={})
 
@@ -257,8 +257,8 @@ def test_a_snapshot_stays_as_it_was() -> None:
 # What it refuses
 
 
-def _booked() -> ExactLedger:
-    ledger = ExactLedger(1000)
+def _booked() -> CashLedger:
+    ledger = CashLedger(1000)
     ledger.apply_fill(fill(1, 10, "buy", 1, 100))
     ledger.mark(10, {"A": 100})
     ledger.apply_fill(fill(2, 20, "buy", 1, 100))
@@ -285,7 +285,7 @@ def _booked() -> ExactLedger:
     ],
 )
 def test_a_mistake_is_refused_and_books_nothing(
-    action: Callable[[ExactLedger], None], message: str
+    action: Callable[[CashLedger], None], message: str
 ) -> None:
     ledger = _booked()
     with pytest.raises(LedgerError, match=message):
@@ -329,8 +329,8 @@ def moments(
 
 def replay(
     steps: list[tuple[list[tuple[str, Side, float, float, float]], dict[str, float]]],
-) -> ExactLedger:
-    ledger = ExactLedger(1_000_000)
+) -> CashLedger:
+    ledger = CashLedger(1_000_000)
     fill_id = 0
     for ts, (trades, closes) in enumerate(steps, start=1):
         for symbol, side, qty, price, fee in trades:
