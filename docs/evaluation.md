@@ -39,7 +39,7 @@ The test parts, one after the other, are the result. Nothing in them had a say i
 - **Test parts never overlap and leave no gap.** The last one is cut short where the prices end.
 - **Bars before a test part are only read**, to warm signals up.
 - **Positions are closed when a window ends**, at the next open, at full cost. That falls on the first day of the next window. A run can't trade on its first day, so every day counts once.
-- **A window starts with the money the last one ended with.**
+- **A window starts with the money the last one ended with.** That has to be known on its first day, so a study with an order delay (`delay_bars`) or a size limit (`max_participation`) is refused. Closing could take days, and later prices would leak into the start of the next window.
 
 The test parts are then run again at other costs. The settings stay the ones chosen at the study's own cost, so the table shows what costs do to one fixed set of decisions. Spread, slippage and fee are scaled together. Costs that aren't one number per side, such as slippage that follows the bar, are refused.
 
@@ -165,7 +165,7 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 - It corrects for the settings in the study file. It can't know about ideas that were tried and never written down.
 - Selling short costs nothing extra, and the size of an order doesn't move the price.
 - A position still open at the very last price is valued there. Closing it isn't charged.
-- If closing takes several days, because of a delay or a size limit, all of it counts on the first.
+- An asset without a bar on the first day of a window is sold on its next bar, and the result still counts on that first day. The day's equity, and the money the next window starts with, then contain a price from a few days later. None of the gaps listed on the [price data page](data.md) touches a test part of the reference study.
 
 ## Sources
 
