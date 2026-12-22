@@ -12,7 +12,7 @@ from evbt.config import ConfigError, WalkForwardConfig, config_hash, parse_confi
 from evbt.data.store import StoreError
 from evbt.eval.costs import cost_table, total_bps
 from evbt.eval.study import StudyManifest, file_hash, save_study
-from evbt.eval.walkforward import WalkForward, WindowError, walk_forward
+from evbt.eval.walkforward import WalkForward, WindowError, check_closing, walk_forward
 from evbt.runs import open_prices, package_versions, source_commit
 
 
@@ -29,7 +29,9 @@ def study_to_folder(study_file: Path, folder: Path, *, data: Path | None = None)
     try:
         text = study_file.read_bytes()
         config = parse_config(text.decode("utf-8"), WalkForwardConfig)
-        total_bps(config.run.costs)  # Fail now, not after the study has run.
+        # Fail now, not after the study has run.
+        check_closing(config.run.costs)
+        total_bps(config.run.costs)
     except (OSError, ValueError) as error:
         raise ConfigError(f"{study_file}: {error}") from error
     prices = open_prices(config.run, data)
