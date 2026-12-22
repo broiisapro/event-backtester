@@ -19,6 +19,9 @@ dependencies = [
     "typer>=0.29.5",
 ]
 
+[project.scripts]
+evbt = "evbt.cli:main"
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.177.3",
