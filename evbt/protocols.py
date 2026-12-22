@@ -11,7 +11,19 @@ from typing import Protocol
 import msgspec
 import polars as pl
 
-from evbt.events import FillEvent, MarketEvent, OrderEvent, OrderKind, Side
+from evbt.events import (
+    BookChange,
+    BookSide,
+    BookSnapshot,
+    FillEvent,
+    Instrument,
+    L2Event,
+    Level,
+    MarketEvent,
+    OrderEvent,
+    OrderKind,
+    Side,
+)
 
 
 class LookaheadError(Exception):
@@ -213,4 +225,114 @@ class Strategy(Protocol):
 
     def on_fill(self, ctx: Context, fill: FillEvent) -> None:
         """Called for each fill of this moment, before ``on_bar``."""
+        ...
+
+
+class BookView(Protocol):
+    """One order book, to look at. Prices are in ticks, sizes in lots."""
+
+    def best(self, side: BookSide) -> Level | None:
+        """The best price and what waits there, or None if the side is empty."""
+        ...
+
+    def levels(self, side: BookSide, n: int) -> list[Level]:
+        """Up to ``n`` levels, from the best price outwards."""
+        ...
+
+    def size_at(self, side: BookSide, price_ticks: int) -> int:
+        """The lots waiting at one price. Zero if there are none."""
+        ...
+
+
+class Book(BookView, Protocol):
+    """One order book that is kept up to date."""
+
+    def apply(self, event: BookSnapshot | BookChange) -> None:
+        """Take in one event. A change before the first snapshot is left out."""
+        ...
+
+
+class L2Handler(Protocol):
+    """Hands out order-book events in the order they arrived. It serves one run."""
+
+    @property
+    def now(self) -> int | None:
+        """The time of the last event handed out, or None before the first."""
+        ...
+
+    def symbols(self) -> tuple[str, ...]:
+        """Every asset there are events for."""
+        ...
+
+    def instrument(self, symbol: str) -> Instrument:
+        """The price and size steps of an asset. ``KeyError`` if it isn't in ``symbols()``."""
+        ...
+
+    def peek_ts(self) -> int | None:
+        """The time of the next event, or None after the last one. ``now`` stays."""
+        ...
+
+    def next_event(self) -> L2Event | None:
+        """The next event, or None after the last one. This moves ``now``.
+
+        Events go by ``ts``. At the same time trades come before the book, so a trade is
+        known before the change it caused; apart from that they keep the order in which
+        they were recorded.
+        """
+        ...
+
+
+class L2Broker(Protocol):
+    """Holds orders until an order book fills them.
+
+    Orders and cancellations take time to get to the exchange. What is sent at ``ts``
+    arrives at ``ts`` plus the delay, after everything the market did up to and including
+    that time. An order sent without a delay therefore stands behind all that was there
+    at the moment it was sent.
+
+    For every event, the engine calls ``on_event`` first and updates the book after it.
+    """
+
+    def submit(self, order: OrderEvent) -> None:
+        """Send an order. ``ValueError`` if its id was used before.
+
+        ``ValueError`` too for a limit price between two ticks, or less than one lot.
+        """
+        ...
+
+    def cancel(self, order_id: int, ts: int) -> bool:
+        """Ask for what's left of an order to be dropped.
+
+        True if something was still waiting at ``ts``, or on its way. It can still fill
+        until the request arrives.
+        """
+        ...
+
+    def on_event(self, event: L2Event, book: BookView) -> list[FillEvent]:
+        """The fills to learn of now, by ``fill_id``. Each has ``ts == event.ts``.
+
+        ``book`` is the event's own book as it was before the event. What arrived earlier
+        than the event is dealt with first: an order that crosses the book trades with it
+        then, at its own arrival time (``exec_ts``), and any other joins the queue.
+
+        ``ref_price`` is the middle between the best bid and ask in ``book``, or the
+        fill's own price if a side is empty.
+        """
+        ...
+
+
+class L2Context(Context, Protocol):
+    """What a strategy sees and does on an order book.
+
+    ``on_bar`` is called at regular steps, not on every event. ``now`` is the end of the
+    step. There are no bars, so ``history`` raises ``ValueError``. ``cancel_order`` takes
+    as long to arrive as an order, and the order can still fill until then.
+    """
+
+    def book(self, symbol: str) -> BookView:
+        """The book as it is now. It changes later, so read it and don't keep it."""
+        ...
+
+    def instrument(self, symbol: str) -> Instrument:
+        """The price and size steps, to turn ticks into prices and back."""
         ...
