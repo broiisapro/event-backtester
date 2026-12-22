@@ -1,7 +1,7 @@
 """One run, from the first bar to the last."""
 
 from collections.abc import Iterator
-from decimal import Decimal
+from decimal import ROUND_DOWN, Context, Decimal
 from itertools import count
 
 import msgspec
@@ -54,12 +54,12 @@ def run_backtest(
 
     With ``close_out``, positions still held at ``end`` are closed. After the last moment
     every waiting order is cancelled, including those the strategy has just sent, and
-    one market order per position goes to the broker. The run then reads on past ``end``
-    only until nothing is held or the bars run out. The strategy isn't called on those
-    moments. Fills, costs and marks are booked as usual, so the equity table gets rows
-    after ``end``. An order the bars ran out on is in ``open_orders``. An asset whose
-    bars have stopped for good can't be sold, so holding one reads to the last bar.
-    With ``end=None`` it changes nothing.
+    one market order per position goes to the broker (two if the size has more digits
+    than a float). The run then reads on past ``end`` only until nothing is held or the
+    bars run out. The strategy isn't called on those moments. Fills, costs and marks are
+    booked as usual, so the equity table gets rows after ``end``. An order the bars ran
+    out on is in ``open_orders``. An asset whose bars have stopped for good can't be
+    sold, so holding one reads to the last bar. With ``end=None`` it changes nothing.
 
     If equity is zero or less at the end of a moment, the run's trading is over: every
     waiting order is cancelled, one market order per position goes to the broker to close
@@ -198,16 +198,17 @@ class _Loop:
             self._broker.cancel(order_id)
         self.waiting.clear()
         for symbol, units in sorted(self.account.positions.items()):
-            self._send(
-                OrderEvent(
-                    ts=ts,
-                    order_id=next(self._order_ids),
-                    symbol=symbol,
-                    side="sell" if units > 0 else "buy",
-                    qty=float(abs(units)),
-                    kind="market",
+            for qty in _exact_sizes(abs(units)):
+                self._send(
+                    OrderEvent(
+                        ts=ts,
+                        order_id=next(self._order_ids),
+                        symbol=symbol,
+                        side="sell" if units > 0 else "buy",
+                        qty=qty,
+                        kind="market",
+                    )
                 )
-            )
         self._send_orders()
 
     def _send(self, event: OrderEvent | SignalEvent) -> None:
@@ -249,6 +250,18 @@ class _Loop:
             self.waiting[fill.order_id] = (order, left)
         else:
             del self.waiting[fill.order_id]
+
+
+def _exact_sizes(units: Decimal) -> list[float]:
+    """Floats that add up to ``units`` exactly: one, unless it has more digits than a float."""
+    sizes = []
+    while units:
+        size = float(units)
+        if Decimal(repr(size)) != units:
+            size = float(Context(prec=15, rounding=ROUND_DOWN).plus(units))
+        sizes.append(size)
+        units -= Decimal(repr(size))
+    return sizes
 
 
 def _moments(handler: DataHandler, end: int | None) -> Iterator[tuple[int, list[MarketEvent]]]:

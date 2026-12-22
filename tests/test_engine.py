@@ -1,6 +1,7 @@
 """The loop: which step comes when, and what never happens."""
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from typing import Any
 
 import msgspec
@@ -288,6 +289,26 @@ def test_closing_out_sells_what_is_held_at_the_next_opens() -> None:
     assert float(ledger.snapshot().equity) == 1000
     assert ledger.snapshot().positions == {}
     assert ledger.tables()[0]["ts"].to_list() == [DAY, 2 * DAY, 3 * DAY, 4 * DAY]
+
+
+def test_closing_out_a_position_no_float_can_hold_leaves_nothing() -> None:
+    def buy(ctx: Context) -> None:
+        ctx.submit_order("A", "buy", 1e10)
+        ctx.submit_order("A", "buy", 0.12345678)
+
+    ledger = CashLedger(1e12)
+    left = replay(
+        FakeHandler(TWO_ASSETS),
+        BarBroker(CostConfig()),
+        ledger,
+        Script({1: buy}, []),
+        end=2 * DAY,
+        close_out=True,
+    )
+    assert left == ()
+    assert ledger.snapshot().positions == {}
+    sold = ledger.tables()[1].filter(side="sell")["qty"]
+    assert sold.sum() == Decimal("10000000000.12345678")
 
 
 def test_closing_out_with_nothing_held_cancels_and_reads_no_further() -> None:
