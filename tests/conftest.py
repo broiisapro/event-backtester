@@ -4,6 +4,12 @@ import socket
 from typing import Any
 
 import pytest
+from hypothesis import settings
+
+# Hypothesis fails an example that takes over 200 ms. That says how busy the machine is,
+# not whether the code is right, so there is no time limit. The examples all still run.
+settings.register_profile("evbt", deadline=None)
+settings.load_profile("evbt")
 
 _LOCAL = {"localhost", "127.0.0.1", "::1", "", None}
 
