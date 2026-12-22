@@ -9,8 +9,8 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
+from evbt import schemas
 from evbt.data import store
-from evbt.events import Bar
 
 DAY = 86_400_000_000
 
@@ -28,7 +28,7 @@ def bars(days: int = 3, symbol: str = "BTC-USD") -> pl.DataFrame:
             "close": [105.0 + day for day in range(days)],
             "volume": [float(day) for day in range(days)],
         },
-        schema=store.BAR_SCHEMA,
+        schema=schemas.BARS,
     )
 
 
@@ -44,11 +44,7 @@ def changed(column: str, row: int, value: object) -> pl.DataFrame:
     frame = bars()
     values = frame[column].to_list()
     values[row] = value
-    return frame.with_columns(pl.Series(column, values, dtype=store.BAR_SCHEMA[column]))
-
-
-def test_columns_are_those_of_a_bar() -> None:
-    assert tuple(store.BAR_SCHEMA) == Bar.__struct_fields__
+    return frame.with_columns(pl.Series(column, values, dtype=schemas.BARS[column]))
 
 
 def test_reading_back_gives_the_same_table(tmp_path: Path) -> None:

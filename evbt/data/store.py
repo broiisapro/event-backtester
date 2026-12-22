@@ -1,7 +1,7 @@
 """Price files and the manifest that vouches for them.
 
 Under a data folder, bars are at ``bars/<source>/<granularity>/<symbol>.parquet``
-with the columns of ``Bar``, and ``manifest.json`` records the source, range, row
+with the columns of ``schemas.BARS``, and ``manifest.json`` records the source, range, row
 count and SHA-256 of each file. Every table is checked before it is written, and
 every file against its checksum before it is read.
 
@@ -17,18 +17,8 @@ from pathlib import Path
 import msgspec
 import polars as pl
 
-BAR_SCHEMA = pl.Schema(
-    {
-        "symbol": pl.String,
-        "ts_open": pl.Int64,
-        "ts_close": pl.Int64,
-        "open": pl.Float64,
-        "high": pl.Float64,
-        "low": pl.Float64,
-        "close": pl.Float64,
-        "volume": pl.Float64,
-    }
-)
+from evbt import schemas
+
 PRICES = ("open", "high", "low", "close")
 MANIFEST = "manifest.json"
 
@@ -58,8 +48,10 @@ class _Manifest(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 def check_bars(frame: pl.DataFrame, symbol: str) -> None:
     """Raise ``StoreError`` unless ``frame`` is a sound table of bars for ``symbol``."""
-    if frame.schema != BAR_SCHEMA:
-        raise StoreError(f"{symbol}: columns must be {dict(BAR_SCHEMA)}, got {dict(frame.schema)}")
+    if frame.schema != schemas.BARS:
+        raise StoreError(
+            f"{symbol}: columns must be {dict(schemas.BARS)}, got {dict(frame.schema)}"
+        )
     if frame.is_empty():
         raise StoreError(f"{symbol}: no rows")
 
