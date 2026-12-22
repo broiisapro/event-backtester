@@ -63,15 +63,6 @@ assert not missing, f"no cost table rows for {sorted(missing)} bps"
 PY
 }
 
-made_up_study() { # The example with made-up prices, as a small walk-forward study.
-  # The cost table needs a fixed slippage, so that replaces the example's.
-  { echo "run:"
-    sed -E 's/slippage:.*/slippage: {kind: fixed, bps: 2}/; s/^/  /' configs/tsmom_synthetic.yaml
-    echo "grid: {lookback: [30, 90]}"
-    echo "windows: {train_years: 3, test_years: 1, step_years: 1, start: 2016-01-01}"
-    echo "cost_levels_bps: [0, 5, 10, 20, 50]"; } >"$1"
-}
-
 named_tests=(
   tests/test_lookahead.py::test_future_perturbation_does_not_change_past_decisions
   tests/test_broker.py::test_order_at_t_fills_at_next_open_not_current_close
@@ -98,8 +89,7 @@ step "the accounts add up" adds_up runs/synth
 step "the same run again" uv run evbt run configs/tsmom_synthetic.yaml --out runs/synth2
 step "both runs are identical" diff -r runs/synth runs/synth2 --exclude manifest.json
 
-made_up_study "$work/study.yaml"
-step "a walk-forward on made-up prices" uv run evbt walkforward "$work/study.yaml" --out runs/wf-synth
+step "a walk-forward on made-up prices" uv run evbt walkforward scripts/phase1_study.yaml --out runs/wf-synth
 step "its report" uv run evbt report runs/wf-synth --out reports/synth.html
 step "the report has the deflated Sharpe ratio and all cost levels" report_complete reports/synth.html
 
