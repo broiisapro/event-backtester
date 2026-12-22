@@ -8,6 +8,8 @@ from evbt.events import QTY_STEP, Bar, FillEvent, MarketEvent, OrderEvent, round
 _BPS = 10_000
 # Two floats of 17 digits multiply exactly in this, and cutting to a step never rounds up.
 _SIZES = Context(prec=60, rounding=ROUND_DOWN)
+# A float gives back any decimal of up to 15 digits unchanged.
+_SAFE_DIGITS = Context(prec=15, rounding=ROUND_DOWN)
 
 
 class _Waiting:
@@ -32,6 +34,10 @@ class BarBroker:
     With ``max_participation``, a symbol's orders share that part of a bar's volume, the
     lowest order id first, and what's left of an order waits for the next bar. A bar
     without volume fills nothing.
+
+    Fills carry their size as a float, which can't tell apart all sizes of more than 15
+    digits. Such a part is cut to 15 digits, so an order of, say, 1234567890.1234567 units
+    that is split up can need one more bar for the last few millionths.
     """
 
     def __init__(self, costs: CostConfig) -> None:
@@ -80,6 +86,7 @@ class BarBroker:
                 waiting.bars_to_skip -= 1
                 continue
             size = waiting.remaining if volume_left is None else min(waiting.remaining, volume_left)
+            size = _fits_a_float(size)
             traded = self._trade(waiting.order, bar) if size else None
             if traded is None:
                 continue
@@ -99,7 +106,7 @@ class BarBroker:
         if share is None:
             return None
         limit = _SIZES.multiply(_decimal(share), _decimal(bar.volume))
-        return limit.quantize(QTY_STEP, context=_SIZES)
+        return _fits_a_float(limit.quantize(QTY_STEP, context=_SIZES))
 
     def _trade(self, order: OrderEvent, bar: Bar) -> tuple[float, float, int] | None:
         """Price, price before costs, and time, or None if the bar doesn't reach the limit."""
@@ -158,3 +165,8 @@ class BarBroker:
 
 def _decimal(value: float) -> Decimal:
     return Decimal(repr(float(value)))
+
+
+def _fits_a_float(size: Decimal) -> Decimal:
+    """The size itself if a float holds it exactly, or else cut to 15 digits."""
+    return size if _decimal(float(size)) == size else _SAFE_DIGITS.plus(size)
