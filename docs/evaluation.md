@@ -1,0 +1,158 @@
+# Evaluation
+
+A backtest gives a curve. This page is about what may be said about it: how settings are chosen without looking at the answer, how sure the numbers are, and how the report reaches its verdict. How a single run works is on the [engine page](engine.md).
+
+## Run a study
+
+```sh
+uv run evbt walkforward study.yaml --out runs/wf
+uv run evbt report runs/wf --out reports/study.html
+```
+
+`--data` names the folder with the price files, for studies that use any. A study file holds one run, the settings to try, and the windows:
+
+```yaml
+hypothesis: Prices that rose over the past months keep rising for a while.
+weaknesses:
+  - The prices are made up.
+run:
+  seed: 5
+  data: {kind: synth, symbols: [AAA, BBB], start: 2016-01-01, days: 2000}
+  costs: {fee_bps: 10}
+  strategy: {name: tsmom, lookback: 90}
+grid: {lookback: [30, 90], skip: [0, 7]}
+windows: {train_years: 3, test_years: 1, step_years: 1}
+```
+
+Every key is described in `evbt/config.py`, under `WalkForwardConfig`.
+
+## Walk-forward
+
+A setting judged on the prices it was chosen on always looks good. So the prices are cut into windows. Each has a train part, and right after it a test part:
+
+1. Every setting of the grid runs on the train part. The one with the best Sharpe ratio is kept. If two are equal, the first in the grid's order wins.
+2. Only that one runs on the test part.
+3. The windows move on by one test part, and it starts again.
+
+The test parts, one after the other, are the result. Nothing in them had a say in any choice.
+
+- **Test parts never overlap and leave no gap.** The last one is cut short where the prices end.
+- **Bars before a test part are only read**, to warm signals up.
+- **Positions are closed when a window ends**, at the next open, at full cost. That falls on the first day of the next window. A run can't trade on its first day, so every day counts once.
+- **A window starts with the money the last one ended with.**
+
+The test parts are then run again at other costs. The settings stay the ones chosen at the study's own cost, so the table shows what costs do to one fixed set of decisions. Spread, slippage and fee are scaled together. Costs that aren't one number per side, such as slippage that follows the bar, are refused.
+
+## The numbers
+
+$r_t$ is the return from one row of the equity table to the next, $T$ how many there are, and $q$ the bars in a year: 365 for daily crypto prices, 252 for daily fund prices.
+
+| Number | How it is worked out |
+|---|---|
+| Growth a year | $\left(\prod (1 + r_t)\right)^{q/T} - 1$ |
+| Volatility a year | $s \sqrt{q}$, with $s$ the sample standard deviation of $r_t$ |
+| Sharpe ratio a year | $SR \sqrt{q}$, with $SR = \bar r / s$ per bar. Nothing is subtracted for interest |
+| Drawdown | How far equity is below its highest value so far, as a share of that value |
+| Turnover | Amount traded as a share of equity, buys plus sells, per year |
+| Hit rate | Share of round trips that made money after fees |
+| Holding time | Average length of a round trip |
+
+A round trip lasts from the first unit bought or sold until nothing is held. Adding to a position or trimming it doesn't end one. Positions still open at the end are left out.
+
+What can't be worked out is left empty. A curve that never moves has no Sharpe ratio, and fewer than 30 returns get no interval. An account that reaches zero has lost everything, and stays there.
+
+### How sure the Sharpe ratio is
+
+Two 95 % intervals are shown.
+
+**Lo's formula** (equations 9 and 10 in [1]):
+
+$$SR \pm 1.96 \sqrt{\frac{1 + SR^2 / 2}{T}}$$
+
+It assumes that returns are independent and all alike.
+
+**A block bootstrap.** Blocks of neighbouring returns are drawn at random and joined until they are as long as the original, 10,000 times with a fixed seed. The interval holds the middle 95 % of the Sharpe ratios. Blocks wrap around from the last return to the first [2]. Keeping neighbours together keeps short-term dependence. A block is $T^{1/3}$ returns long, a rule of thumb that has the right order for estimating a variance [3], not a length fitted to the data.
+
+How often each held the true value, for 1,000 made-up samples of 750 returns:
+
+| Returns | Bootstrap | Lo |
+|---|---|---|
+| Independent | 93.9 % | 94.8 % |
+| Each keeps 0.3 of the one before | 91.0 % | 81.8 % |
+
+So when returns depend on each other, the bootstrap is much better than the formula, and still a little too sure of itself.
+
+### Luck from trying many settings
+
+Try enough settings and one looks good by chance. The **deflated Sharpe ratio** [4] is the probability that the true Sharpe ratio is above zero, given how many were tried. First, the best per-bar Sharpe to expect from $N$ worthless settings:
+
+$$SR_0 = \sqrt{V} \left( (1 - \gamma) \, Z^{-1}\!\left(1 - \tfrac{1}{N}\right) + \gamma \, Z^{-1}\!\left(1 - \tfrac{1}{N e}\right) \right)$$
+
+Then, how far the result is above that:
+
+$$DSR = Z\!\left( \frac{(SR - SR_0) \sqrt{T - 1}}{\sqrt{1 - g_3 \, SR + \frac{g_4 - 1}{4} SR^2}} \right)$$
+
+$Z$ is the normal distribution function, $\gamma \approx 0.5772$ the Euler–Mascheroni constant, $g_3$ the skewness and $g_4$ the kurtosis of the returns. $V$ is the variance of the settings' Sharpe ratios, each over the whole test period.
+
+- Sharpe ratios are **per bar** in both formulas, never per year.
+- $g_4$ is the plain kurtosis, 3 for a normal curve, not the excess. Too low a value for the skewness is refused, which catches the usual mix-up.
+- $N$ counts **every** setting of the grid once, and the settings of earlier studies (`earlier_trials`).
+- With $N = 1$ nothing was chosen, and $SR_0$ is 0.
+
+The code is tested against the paper's own example: 0.1132 for $SR_0$ and 0.9004 for $DSR$ with 100 trials, 0.9505 with 46, and 0.9505 with 88 if the returns were normal.
+
+## The verdict
+
+The report writes its verdict from the numbers, by a rule in `evbt/report/verdict.py`. The strategy **survives** only if all three hold, out of sample and after costs:
+
+1. The 95 % interval of the Sharpe ratio is above zero by Lo's formula.
+2. It is above zero by the bootstrap.
+3. The deflated Sharpe ratio is above 0.95.
+
+If any one fails, it **doesn't survive**. The report **can't tell** only if the numbers don't exist, because the study is too short or never traded. A weak result is not an unclear one.
+
+A Sharpe ratio above 2 gets a warning whatever the verdict. After costs, that is more often a mistake in the test than a discovery.
+
+## What a study leaves behind
+
+| File | What is in it |
+|---|---|
+| `equity.parquet`, `trades.parquet` | The test parts joined, with the columns of a run |
+| `windows.parquet` | One row per window: its dates, the setting chosen, how it did before and in the test |
+| `train.parquet` | Every setting's Sharpe ratio on every train part |
+| `trials.parquet` | Every setting's Sharpe ratio over the whole test period |
+| `costs.parquet` | The results at each cost level |
+| `study.yaml` | The study file, exactly as it was read |
+| `manifest.json` | Hashes of the study file, its settings and the prices, the commit, and the package versions |
+
+If `study.yaml` no longer has the hash in the manifest, the report refuses to build. The report is one HTML file that works offline, and the same folder always gives the same bytes.
+
+## The code
+
+| Part | What it does |
+|---|---|
+| `evbt/eval/walkforward.py` | `walk_forward`: windows, choosing, and joining the test parts |
+| `evbt/eval/costs.py` | `cost_table`: the test parts at other costs |
+| `evbt/eval/metrics.py` | `compute_metrics` and both intervals |
+| `evbt/eval/dsr.py` | `deflated_sharpe` |
+| `evbt/eval/study.py` | `save_study`, `load_study`, and `judge`, which gives the numbers for the verdict |
+| `evbt/eval/commands.py` | `evbt walkforward` |
+| `evbt/report/verdict.py` | `decide`: the rule above |
+| `evbt/report/render.py` | `render`: the page |
+| `evbt/report/commands.py` | `evbt report` |
+
+## Known limits
+
+- The intervals and the deflated Sharpe ratio assume that the future is like the test period. None of them can see a market change.
+- The deflated Sharpe ratio assumes independent trials. Settings of one strategy resemble each other, so counting each in full is on the strict side.
+- It corrects for the settings in the study file. It can't know about ideas that were tried and never written down.
+- Selling short costs nothing extra, and the size of an order doesn't move the price.
+- A position still open at the very last price is valued there. Closing it isn't charged.
+- If closing takes several days, because of a delay or a size limit, all of it counts on the first.
+
+## Sources
+
+1. A. W. Lo, "The Statistics of Sharpe Ratios", *Financial Analysts Journal* 58(4), 2002, pages 36–52.
+2. D. N. Politis and J. P. Romano, "A Circular Block-Resampling Procedure for Stationary Data", in *Exploring the Limits of Bootstrap*, Wiley, 1992.
+3. P. Hall, J. L. Horowitz and B.-Y. Jing, "On blocking rules for the bootstrap with dependent data", *Biometrika* 82(3), 1995, pages 561–574.
+4. D. H. Bailey and M. López de Prado, "The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality", *Journal of Portfolio Management* 40(5), 2014, pages 94–107. [Authors' copy](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf).
