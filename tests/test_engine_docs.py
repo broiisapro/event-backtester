@@ -44,16 +44,16 @@ def test_every_name_on_the_page_exists(name: str) -> None:
     assert unknown_names(page(name)) == []
 
 
-def modules_without_a_page(pages: str) -> list[str]:
+def modules_missing_from(page: str) -> list[str]:
     paths = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "evbt").rglob("*.py"))
-    return [path for path in paths if not path.endswith("__init__.py") and f"`{path}`" not in pages]
+    return [p for p in paths if not p.endswith("__init__.py") and f"| `{p}` |" not in page]
 
 
-def test_every_module_is_named_on_a_page() -> None:
-    """New module? Name it, as `evbt/folder/file.py`, on the page in docs/ that fits."""
-    pages = "\n".join(path.read_text() for path in sorted((ROOT / "docs").glob("*.md")))
-    assert modules_without_a_page(pages) == []
-    assert "evbt/ledger.py" in modules_without_a_page(pages.replace("`evbt/ledger.py`", ""))
+def test_the_architecture_page_lists_every_module() -> None:
+    """New module? Give it a row in the table at the top of docs/architecture.md."""
+    page = (ROOT / "docs/architecture.md").read_text()
+    assert modules_missing_from(page) == []
+    assert modules_missing_from(page.replace("| `evbt/ledger.py` |", "")) == ["evbt/ledger.py"]
 
 
 def test_a_name_that_does_not_exist_is_found() -> None:
