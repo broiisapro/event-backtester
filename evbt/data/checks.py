@@ -1,0 +1,100 @@
+"""Looks over a data folder for what's broken and what's merely odd.
+
+Broken: a file the handler would refuse, or one the manifest can't vouch for. Odd,
+and worth explaining: missing bars, bars without volume and big jumps in price.
+"""
+
+import hashlib
+import io
+from pathlib import Path
+from typing import NamedTuple
+
+import polars as pl
+
+from evbt import schemas
+from evbt.data import store
+from evbt.data.fetch_coinbase import GRANULARITIES
+
+JUMP = 0.40
+"""A close this far above or below the one before it, as a share, is reported."""
+_LISTED = 10
+
+
+class Report(NamedTuple):
+    name: str
+    """The file's path inside the data folder."""
+    span: str
+    """How many bars there are and which days they cover. Empty if that can't be said."""
+    broken: list[str]
+    notes: list[str]
+
+
+def check_folder(root: Path) -> list[Report]:
+    """A report for every file the manifest lists and every price file it doesn't, by name."""
+    files = store.read_manifest(root)
+    on_disk = {path.relative_to(root).as_posix() for path in root.glob("bars/**/*.parquet")}
+    return [_check_file(root, key, files.get(key)) for key in sorted(on_disk | set(files))]
+
+
+def gap_lines(bars: pl.DataFrame, step: int) -> list[str]:
+    """One line for each hole in a sorted file of one asset."""
+    lines = []
+    for first, last in store.find_gaps(bars, step):
+        count = (last - first) // step + 1
+        span = when(first, step)
+        if count > 1:
+            span += f" to {when(last, step)}"
+        lines.append(f"missing {span} ({count} bar{'s' if count > 1 else ''})")
+    return lines
+
+
+def when(ts_open: int, step: int | None) -> str:
+    """A bar's name: its day, with the time of day if bars are shorter than a day."""
+    return store.format_time(ts_open, day_only=step is None or step >= 86_400_000_000)
+
+
+def span_of(bars: pl.DataFrame, step: int | None) -> str:
+    opens = bars["ts_open"]
+    return f"{bars.height} bars, {when(opens[0], step)} to {when(opens[-1], step)}"
+
+
+def _check_file(root: Path, key: str, entry: store.FileEntry | None) -> Report:
+    broken = [] if entry else ["not in the manifest"]
+    try:
+        content = (root / key).read_bytes()
+    except OSError:
+        return Report(key, "", [*broken, f"{root / key} is missing or can't be opened"], [])
+    if entry and hashlib.sha256(content).hexdigest() != entry.sha256:
+        broken.append(store.checksum_problem(root / key))
+    try:
+        frame = pl.read_parquet(io.BytesIO(content))
+    except (pl.exceptions.PolarsError, OSError) as error:
+        return Report(key, "", [*broken, f"can't be read as Parquet: {error}"], [])
+
+    broken += store.bar_problems(frame, entry.symbol if entry else Path(key).stem)
+    if frame.schema != schemas.BARS or frame.is_empty():
+        return Report(key, "", broken, [])
+
+    seconds = GRANULARITIES.get(Path(key).parent.name)
+    step = seconds * 1_000_000 if seconds else None
+    # Odd things are looked for in a tidy copy, so one fault doesn't show up as many.
+    bars = frame.drop_nulls("ts_open").unique("ts_open", keep="first").sort("ts_open")
+    if bars.is_empty():
+        return Report(key, "", broken, [])
+    notes = gap_lines(bars, step) if step else ["gaps not looked for: unknown bar length"]
+
+    empty = bars.filter(pl.col("volume") == 0)["ts_open"]
+    if len(empty):
+        days = ", ".join(when(ts, step) for ts in empty[:_LISTED])
+        more = f" and {len(empty) - _LISTED} more" if len(empty) > _LISTED else ""
+        notes.append(
+            f"zero volume on {len(empty)} bar{'s' if len(empty) > 1 else ''}: {days}{more}"
+        )
+
+    jumps = bars.select("ts_open", change=pl.col("close") / pl.col("close").shift() - 1).filter(
+        pl.col("change").is_finite() & (pl.col("change").abs() > JUMP)
+    )
+    for ts, change in jumps.iter_rows():
+        direction = "up" if change > 0 else "down"
+        notes.append(f"close {direction} {abs(change):.1%} on {when(ts, step)}")
+    return Report(key, span_of(bars, step), broken, notes)

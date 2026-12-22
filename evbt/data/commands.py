@@ -8,7 +8,8 @@ from typing import Annotated
 import polars as pl
 import typer
 
-from evbt.data import fetch_coinbase, store
+from evbt.data import checks, fetch_coinbase, store
+from evbt.synth import synth_bars
 
 app = typer.Typer(no_args_is_help=True, help="Get and check price files.")
 fetch = typer.Typer(no_args_is_help=True, help="Download prices.")
@@ -31,18 +32,8 @@ def coinbase(
     if granularity not in fetch_coinbase.GRANULARITIES:
         choices = " or ".join(fetch_coinbase.GRANULARITIES)
         raise typer.BadParameter(f"must be {choices}", param_hint="--granularity")
-    try:
-        first_day = dt.date.fromisoformat(start)
-    except ValueError:
-        raise typer.BadParameter("must be a date like 2016-01-01", param_hint="--start") from None
-    names = list(dict.fromkeys(name.strip() for name in products.split(",") if name.strip()))
-    if not names:
-        raise typer.BadParameter("names no product", param_hint="--products")
-    try:
-        for name in names:
-            store.bars_path(fetch_coinbase.SOURCE, granularity, name)
-    except store.StoreError as error:
-        raise typer.BadParameter(str(error), param_hint="--products") from None
+    first_day = _day(start)
+    names = _names(products, fetch_coinbase.SOURCE, granularity, "--products")
 
     since = int(dt.datetime.combine(first_day, dt.time(), dt.UTC).timestamp()) * 1_000_000
     step = fetch_coinbase.GRANULARITIES[granularity] * 1_000_000
@@ -59,13 +50,76 @@ def coinbase(
 
 
 def _report(name: str, bars: pl.DataFrame, new: int, step: int) -> None:
-    def when(micros: int) -> str:
-        moment = dt.datetime.fromtimestamp(micros / 1_000_000, dt.UTC)
-        return f"{moment:%Y-%m-%d}" if step >= 86_400_000_000 else f"{moment:%Y-%m-%d %H:%M}"
+    typer.echo(f"{name}: {checks.span_of(bars, step)}, {new} new")
+    for line in checks.gap_lines(bars, step):
+        typer.echo(f"  {line}")
 
-    opens = bars["ts_open"]
-    typer.echo(f"{name}: {bars.height} bars, {when(opens[0])} to {when(opens[-1])}, {new} new")
-    for first, last in store.find_gaps(bars, step):
-        count = (last - first) // step + 1
-        span = when(first) if count == 1 else f"{when(first)} to {when(last)}"
-        typer.echo(f"  missing {span} ({count} bar{'s' if count > 1 else ''})")
+
+@app.command()
+def synth(
+    symbols: Annotated[str, typer.Option(help="Names with commas between.")],
+    start: Annotated[str, typer.Option(help="First day, as 2016-01-01.")] = "2016-01-01",
+    days: Annotated[int, typer.Option(min=1, help="How many days.")] = 1000,
+    seed: Annotated[int, typer.Option(min=0, help="Same seed, same prices.")] = 0,
+    missing_share: Annotated[
+        float, typer.Option(min=0, help="The chance that a day has no bar, below 1.")
+    ] = 0.0,
+    trend: Annotated[float, typer.Option(min=0, help="Yearly size of slow trends.")] = 0.0,
+    out: Annotated[Path, typer.Option(help="The data folder.")] = Path("data/synth"),
+) -> None:
+    """Write made-up daily prices as price files, under the source name ``synth``."""
+    if not missing_share < 1:
+        raise typer.BadParameter("must be below 1", param_hint="--missing-share")
+    first_day = _day(start)
+    names = _names(symbols, "synth", "1d", "--symbols")
+    bars = synth_bars(names, first_day, days, seed, missing_share=missing_share, trend=trend)
+    for name in names:
+        own = bars.filter(pl.col("symbol") == name)
+        store.write_bars(out, own, source="synth", granularity="1d", symbol=name)
+        typer.echo(f"{name}: {checks.span_of(own, 86_400_000_000)}")
+
+
+@app.command()
+def check(
+    data: Annotated[Path, typer.Option(help="The data folder.")] = Path("data"),
+) -> None:
+    """Look over every price file. Exit code 1 if one is broken or there's none."""
+    try:
+        reports = checks.check_folder(data)
+        if not reports:
+            typer.echo(f"no price files in {data}", err=True)
+            raise typer.Exit(1)
+        for report in reports:
+            typer.echo(f"{report.name}: {report.span}" if report.span else report.name)
+            for problem in report.broken:
+                typer.echo(f"  BROKEN: {problem}")
+            for note in report.notes:
+                typer.echo(f"  {note}")
+        broken = sum(bool(report.broken) for report in reports)
+        typer.echo(f"{len(reports)} file{'s' if len(reports) > 1 else ''}, {broken} broken")
+        if broken:
+            raise typer.Exit(1)
+        typer.echo(f"data hash {store.data_hash(data)}")
+    except store.StoreError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+
+
+def _day(text: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        raise typer.BadParameter("must be a date like 2016-01-01", param_hint="--start") from None
+
+
+def _names(text: str, source: str, granularity: str, option: str) -> list[str]:
+    """The names in a list with commas, each usable as a file name."""
+    names = list(dict.fromkeys(name.strip() for name in text.split(",") if name.strip()))
+    if not names:
+        raise typer.BadParameter("names nothing", param_hint=option)
+    try:
+        for name in names:
+            store.bars_path(source, granularity, name)
+    except store.StoreError as error:
+        raise typer.BadParameter(str(error), param_hint=option) from None
+    return names
