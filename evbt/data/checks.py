@@ -12,7 +12,7 @@ from typing import NamedTuple
 import polars as pl
 
 from evbt import schemas
-from evbt.data import store
+from evbt.data import fetch_tiingo, store
 from evbt.data.fetch_coinbase import GRANULARITIES
 
 JUMP = 0.40
@@ -45,6 +45,26 @@ def gap_lines(bars: pl.DataFrame, step: int) -> list[str]:
         if count > 1:
             span += f" to {when(last, step)}"
         lines.append(f"missing {span} ({count} bar{'s' if count > 1 else ''})")
+    return lines
+
+
+def weekday_gap_lines(bars: pl.DataFrame, step: int) -> list[str]:
+    """The holes in a file of an exchange that is shut at weekends.
+
+    A single weekday is usually a holiday, so those share one line.
+    """
+    single, lines = [], []
+    for first, last in store.find_gaps(bars, step):
+        # 1 January 1970 was a Thursday, and Monday counts as 0.
+        days = [ts for ts in range(first, last + step, step) if (ts // step + 3) % 7 < 5]
+        if len(days) == 1:
+            single.append(when(days[0], step))
+        elif days:
+            span = f"{when(days[0], step)} to {when(days[-1], step)}"
+            lines.append(f"missing {span} ({len(days)} weekdays)")
+    if single:
+        plural = "s" if len(single) > 1 else ""
+        lines.append(f"{len(single)} single weekday{plural} without a bar: {', '.join(single)}")
     return lines
 
 
@@ -81,7 +101,12 @@ def _check_file(root: Path, key: str, entry: store.FileEntry | None) -> Report:
     bars = frame.drop_nulls("ts_open").unique("ts_open", keep="first").sort("ts_open")
     if bars.is_empty():
         return Report(key, "", broken, [])
-    notes = gap_lines(bars, step) if step else ["gaps not looked for: unknown bar length"]
+    if not step:
+        notes = ["gaps not looked for: unknown bar length"]
+    elif Path(key).parts[1] == fetch_tiingo.SOURCE:
+        notes = weekday_gap_lines(bars, step)
+    else:
+        notes = gap_lines(bars, step)
 
     empty = bars.filter(pl.col("volume") == 0)["ts_open"]
     if len(empty):

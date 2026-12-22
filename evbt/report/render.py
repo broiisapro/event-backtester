@@ -40,7 +40,7 @@ def render(study: SavedStudy) -> str:
     )
     return env.get_template("report.html.j2").render(
         verdict=decide(metrics, deflated, cost=cost),
-        made_up=isinstance(study.config.run.data, SynthData),
+        made_up=_made_up(study.config.run.data),
         hypothesis=study.config.hypothesis,
         weaknesses=study.config.weaknesses,
         assets=", ".join(study.config.run.data.symbols),
@@ -57,6 +57,10 @@ def render(study: SavedStudy) -> str:
         plotly_js=Markup(get_plotlyjs()),
         charts=Markup(_script_json(_charts(study))),
     )
+
+
+def _made_up(data: SynthData | FileData) -> bool:
+    return isinstance(data, SynthData) or data.source == "synth"
 
 
 # Text
@@ -188,11 +192,11 @@ def _month_rows(equity: pl.DataFrame) -> list[Row]:
 def _fact_rows(study: SavedStudy, cost: str) -> list[Row]:
     config, manifest = study.config, study.manifest
     data, costs, windows = config.run.data, config.run.costs, config.windows
-    source = (
-        f"{data.source}, {data.granularity} bars"
-        if isinstance(data, FileData)
-        else f"made up from seed {config.run.seed}"
-    )
+    if isinstance(data, SynthData):
+        source = f"made up from seed {config.run.seed}"
+    else:
+        name = "made up, from files" if _made_up(data) else data.source
+        source = f"{name}, {data.granularity} bars"
     rows: list[Row] = [
         ("Prices", source),
         ("Assets", ", ".join(data.symbols)),
@@ -218,7 +222,7 @@ def _fact_rows(study: SavedStudy, cost: str) -> list[Row]:
         *rows,
         ("Study file, SHA-256", manifest.study_sha256),
         ("Settings, hash", manifest.config_hash),
-        ("Price files, hash", manifest.data_manifest_hash or "none, prices are made up"),
+        ("Price files, hash", manifest.data_manifest_hash or "none, no files were read"),
         ("Code, commit", manifest.git_commit or "not known"),
     ]
 

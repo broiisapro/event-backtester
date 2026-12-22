@@ -1,6 +1,7 @@
 """The ``evbt data`` commands."""
 
 import datetime as dt
+import os
 import time
 from pathlib import Path
 from typing import Annotated
@@ -8,7 +9,7 @@ from typing import Annotated
 import polars as pl
 import typer
 
-from evbt.data import checks, fetch_coinbase, store
+from evbt.data import checks, fetch_coinbase, fetch_tiingo, store
 from evbt.synth import synth_bars
 
 app = typer.Typer(no_args_is_help=True, help="Get and check price files.")
@@ -47,6 +48,40 @@ def coinbase(
                 typer.echo(str(error), err=True)
                 raise typer.Exit(1) from None
             _report(name, result.bars, result.new, step)
+
+
+@fetch.command()
+def tiingo(
+    tickers: Annotated[str, typer.Option(help="Names with commas between, like XLK,XLF.")],
+    start: Annotated[str, typer.Option(help="First day, as 2016-01-01.")],
+    out: Annotated[Path, typer.Option(help="The data folder.")] = Path("data"),
+) -> None:
+    """Download adjusted daily prices from Tiingo, with the key in TIINGO_API_KEY.
+
+    This saves them to disk, which Tiingo's free plan doesn't allow: see docs/data.md.
+    """
+    first_day = _day(start)
+    names = _names(tickers, fetch_tiingo.SOURCE, "1d", "--tickers")
+    key = os.environ.get(fetch_tiingo.KEY_VARIABLE, "").strip()
+    # Anything else would end up, spelled out, in the error of the HTTP library.
+    if not (key and key.isascii() and key.isprintable() and " " not in key):
+        typer.echo(
+            f"Set {fetch_tiingo.KEY_VARIABLE} to your Tiingo key. The free plan doesn't allow "
+            "saving the data: see docs/data.md.",
+            err=True,
+        )
+        raise typer.Exit(2)
+
+    since = int(dt.datetime.combine(first_day, dt.time(), dt.UTC).timestamp()) * 1_000_000
+    with fetch_tiingo.client(key) as http:
+        for name in names:
+            try:
+                result = fetch_tiingo.download(http, out, name, start=since, now=_now())
+            except (fetch_coinbase.FetchError, store.StoreError) as error:
+                typer.echo(str(error), err=True)
+                raise typer.Exit(1) from None
+            span = checks.span_of(result.bars, 86_400_000_000)
+            typer.echo(f"{name}: {span}, {result.new} new")
 
 
 def _report(name: str, bars: pl.DataFrame, new: int, step: int) -> None:
