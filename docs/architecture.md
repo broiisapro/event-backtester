@@ -12,8 +12,10 @@
 | `evbt/schemas.py` | The columns of the price files and the output tables, and `RunManifest` |
 | `evbt/config.py` | Settings: `RunConfig` for a run, `WalkForwardConfig` for a study |
 | `evbt/strategy/base.py` | `BaseStrategy` to build on, and the `MomentContext` a strategy works through |
+| `evbt/strategy/tsmom.py` | `TimeSeriesMomentum`, the reference strategy |
+| `evbt/risk/vol_target.py` | `vol_target_weights`: position sizes from volatility |
 | `evbt/synth.py` | `synth_bars`: made-up prices from a seed |
-| `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult` |
+| `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult`, and `replay`, the loop itself |
 | `evbt/runs.py` | `write_tables` and `read_tables`: results on disk |
 | `evbt/cli.py` | The `evbt` command |
 
