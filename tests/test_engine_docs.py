@@ -44,6 +44,18 @@ def test_every_name_on_the_page_exists(name: str) -> None:
     assert unknown_names(page(name)) == []
 
 
+def modules_without_a_page(pages: str) -> list[str]:
+    paths = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "evbt").rglob("*.py"))
+    return [path for path in paths if not path.endswith("__init__.py") and f"`{path}`" not in pages]
+
+
+def test_every_module_is_named_on_a_page() -> None:
+    """New module? Name it, as `evbt/folder/file.py`, on the page in docs/ that fits."""
+    pages = "\n".join(path.read_text() for path in sorted((ROOT / "docs").glob("*.md")))
+    assert modules_without_a_page(pages) == []
+    assert "evbt/ledger.py" in modules_without_a_page(pages.replace("`evbt/ledger.py`", ""))
+
+
 def test_a_name_that_does_not_exist_is_found() -> None:
     assert unknown_names("`run_backtest` and `run_bakctest` and `evbt/gone.py`") == [
         "evbt/gone.py",
