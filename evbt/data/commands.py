@@ -56,13 +56,20 @@ def tiingo(
     start: Annotated[str, typer.Option(help="First day, as 2016-01-01.")],
     out: Annotated[Path, typer.Option(help="The data folder.")] = Path("data"),
 ) -> None:
-    """Download adjusted daily prices from Tiingo. The key is read from TIINGO_API_KEY."""
+    """Download adjusted daily prices from Tiingo, with the key in TIINGO_API_KEY.
+
+    This saves them to disk, which Tiingo's free plan doesn't allow: see docs/data.md.
+    """
     first_day = _day(start)
     names = _names(tickers, fetch_tiingo.SOURCE, "1d", "--tickers")
     key = os.environ.get(fetch_tiingo.KEY_VARIABLE, "").strip()
     # Anything else would end up, spelled out, in the error of the HTTP library.
     if not (key and key.isascii() and key.isprintable() and " " not in key):
-        typer.echo(f"Set {fetch_tiingo.KEY_VARIABLE} to your Tiingo key (it is free).", err=True)
+        typer.echo(
+            f"Set {fetch_tiingo.KEY_VARIABLE} to your Tiingo key. The free plan doesn't allow "
+            "saving the data: see docs/data.md.",
+            err=True,
+        )
         raise typer.Exit(2)
 
     since = int(dt.datetime.combine(first_day, dt.time(), dt.UTC).timestamp()) * 1_000_000
