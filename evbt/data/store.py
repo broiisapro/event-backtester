@@ -40,6 +40,8 @@ class FileEntry(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
     rows: int
     sha256: str
     downloaded_at: int | None = None
+    asked_from: int | None = None
+    """The earliest moment the source was asked about. It had nothing between then and the file."""
 
 
 class _Manifest(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -106,6 +108,7 @@ def write_bars(
     granularity: str,
     symbol: str,
     downloaded_at: int | None = None,
+    asked_from: int | None = None,
 ) -> Path:
     """Check ``frame``, write it in place of any older file, and list it in the manifest."""
     key = bars_path(source, granularity, symbol)
@@ -126,6 +129,7 @@ def write_bars(
         rows=frame.height,
         sha256=hashlib.sha256(content).hexdigest(),
         downloaded_at=downloaded_at,
+        asked_from=asked_from,
     )
     _replace(root / key, content)
     manifest = msgspec.json.encode(_Manifest(files), order="sorted")
@@ -166,12 +170,28 @@ def read_manifest(root: Path) -> dict[str, FileEntry]:
 
 
 def data_hash(root: Path) -> str:
-    """SHA-256 of the manifest without its download times: the same data, the same hash."""
+    """SHA-256 of the manifest without what only records the downloading.
+
+    Download times and the range asked for are left out: the same data, the same hash.
+    """
     files = read_manifest(root)
     if not files:
         raise StoreError(f"no data listed in the manifest of {root}")
-    timeless = {key: msgspec.structs.replace(e, downloaded_at=None) for key, e in files.items()}
+    timeless = {
+        key: msgspec.structs.replace(entry, downloaded_at=None, asked_from=None)
+        for key, entry in files.items()
+    }
     return hashlib.sha256(msgspec.json.encode(_Manifest(timeless), order="sorted")).hexdigest()
+
+
+def find_gaps(bars: pl.DataFrame, step: int) -> list[tuple[int, int]]:
+    """The holes in a file of one asset whose bars start every ``step`` microseconds.
+
+    Each is the ``ts_open`` of the first and of the last missing bar.
+    """
+    before = pl.col("ts_open").shift()
+    holes = bars.select(before=before, after="ts_open").filter(pl.col("after") - "before" > step)
+    return [(first + step, after - step) for first, after in holes.iter_rows()]
 
 
 def _replace(path: Path, content: bytes) -> None:

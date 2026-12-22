@@ -165,8 +165,8 @@ def test_an_unreadable_manifest_is_reported(tmp_path: Path, text: str) -> None:
 
 
 def test_the_data_hash_ignores_download_times_only(tmp_path: Path) -> None:
-    write(tmp_path / "a", bars(), downloaded_at=1)
-    write(tmp_path / "b", bars(), downloaded_at=2)
+    write(tmp_path / "a", bars(), downloaded_at=1, asked_from=0)
+    write(tmp_path / "b", bars(), downloaded_at=2, asked_from=-DAY)
     write(tmp_path / "c", changed("close", 0, 106.0), downloaded_at=1)
 
     assert store.data_hash(tmp_path / "a") == store.data_hash(tmp_path / "b")
@@ -200,3 +200,10 @@ def test_an_empty_folder_has_an_empty_manifest(tmp_path: Path) -> None:
 def test_an_empty_folder_has_no_data_hash(tmp_path: Path) -> None:
     with pytest.raises(store.StoreError, match="no data"):
         store.data_hash(tmp_path)
+
+
+def test_gaps_are_the_first_and_last_missing_bar() -> None:
+    holed = bars(8).filter(~pl.col("ts_open").is_in([DAY, 4 * DAY, 5 * DAY]))
+
+    assert store.find_gaps(holed, DAY) == [(DAY, DAY), (4 * DAY, 5 * DAY)]
+    assert store.find_gaps(bars(3), DAY) == []
