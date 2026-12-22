@@ -82,7 +82,8 @@ class FileData(_Settings):
     """Prices from ``<data folder>/bars/<source>/<granularity>/<symbol>.parquet``."""
 
     kind: Literal["files"]
-    source: Literal["coinbase", "tiingo"]
+    source: Literal["coinbase", "tiingo", "synth"]
+    """``synth`` is for files written by ``evbt data synth``."""
     granularity: Literal["1h", "1d"]
     symbols: Symbols
 
