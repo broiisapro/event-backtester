@@ -4,6 +4,7 @@ Every timestamp is a whole number of microseconds since 1970, UTC. Prices are in
 USD and sizes in units of the asset. Events can't be changed once made.
 """
 
+import itertools
 import math
 from decimal import ROUND_DOWN, Decimal
 from typing import Literal
@@ -12,6 +13,7 @@ import msgspec
 
 Side = Literal["buy", "sell"]
 OrderKind = Literal["market", "limit"]
+BookSide = Literal["bid", "ask"]
 
 QTY_STEP = Decimal("1e-8")
 
@@ -149,3 +151,112 @@ class FillEvent(Event, frozen=True, kw_only=True):
             raise ValueError(f"order_ts {self.order_ts} is later than exec_ts {self.exec_ts}")
         if self.exec_ts > self.ts:
             raise ValueError(f"exec_ts {self.exec_ts} is later than ts {self.ts}")
+
+
+class Instrument(msgspec.Struct, frozen=True, kw_only=True):
+    """The steps in which an asset's prices and sizes move on an exchange.
+
+    An order book is kept in whole ticks and lots: they compare exactly, which floats
+    don't. A price is ``ticks * tick_size`` USD, a size ``lots * lot_size`` units.
+    """
+
+    symbol: str
+    tick_size: Decimal
+    lot_size: Decimal
+
+    def __post_init__(self) -> None:
+        if not (self.tick_size.is_finite() and self.tick_size > 0):
+            raise ValueError(f"{self.symbol}: tick_size must be above zero, got {self.tick_size}")
+        if not (self.lot_size.is_finite() and self.lot_size > 0 and self.lot_size % QTY_STEP == 0):
+            raise ValueError(
+                f"{self.symbol}: lot_size must be a multiple of {QTY_STEP}, got {self.lot_size}"
+            )
+
+    def ticks(self, price: float) -> int:
+        """A price in ticks. ``ValueError`` if it lies between two."""
+        ticks = Decimal(repr(float(price))) / self.tick_size
+        if ticks != ticks.to_integral_value():
+            raise ValueError(f"{self.symbol}: {price} is not a multiple of {self.tick_size}")
+        return int(ticks)
+
+    def lots(self, qty: float) -> int:
+        """A size in whole lots, rounded down."""
+        return int(Decimal(repr(float(qty))) // self.lot_size)
+
+    def price(self, ticks: int) -> float:
+        return float(ticks * self.tick_size)
+
+    def qty(self, lots: int) -> float:
+        return float(lots * self.lot_size)
+
+
+class BookEvent(Event, frozen=True, kw_only=True):
+    """Something an exchange said about one order book.
+
+    ``ts`` is when the message arrived here, and the run goes by that. ``exchange_ts`` is
+    the exchange's own clock, which can be off, so nothing may rely on their order.
+
+    One message can hold several events with the same ``ts``. In between them the book
+    can look impossible, with a bid above an ask. It means something once all are in.
+    """
+
+    exchange_ts: int
+    symbol: str
+
+
+Level = tuple[int, int]
+"""A price in ticks and the lots waiting there."""
+
+
+class BookSnapshot(BookEvent, frozen=True, kw_only=True):
+    """The whole book. It replaces everything known before.
+
+    Both sides start at the best price: bids go down from there, asks go up.
+    """
+
+    bids: tuple[Level, ...]
+    asks: tuple[Level, ...]
+
+    def __post_init__(self) -> None:
+        for name, levels, step in (("bids", self.bids, -1), ("asks", self.asks, 1)):
+            if any(size <= 0 for _, size in levels):
+                raise ValueError(f"{self.symbol}: {name} has a level without lots")
+            if any((b[0] - a[0]) * step <= 0 for a, b in itertools.pairwise(levels)):
+                raise ValueError(f"{self.symbol}: {name} doesn't go from the best price outwards")
+
+
+class BookChange(BookEvent, frozen=True, kw_only=True):
+    """One price level has a new size.
+
+    ``size_lots`` is the new total at that price, not the difference. Zero removes it.
+    """
+
+    side: BookSide
+    price_ticks: int
+    size_lots: int
+
+    def __post_init__(self) -> None:
+        if self.size_lots < 0:
+            raise ValueError(f"{self.symbol}: size_lots can't be below zero, got {self.size_lots}")
+
+
+class TradePrint(BookEvent, frozen=True, kw_only=True):
+    """A trade between others.
+
+    ``taker_side`` is the side of the order that came in and hit a waiting one: "buy" took
+    from the asks, "sell" from the bids. None if the exchange doesn't say.
+
+    A trade doesn't change the book by itself. The ``BookChange`` that takes its lots out
+    of the level comes as well, normally with the same ``ts`` and after it.
+    """
+
+    taker_side: Side | None
+    price_ticks: int
+    size_lots: int
+
+    def __post_init__(self) -> None:
+        if self.size_lots <= 0:
+            raise ValueError(f"{self.symbol}: size_lots must be above zero, got {self.size_lots}")
+
+
+L2Event = BookSnapshot | BookChange | TradePrint
