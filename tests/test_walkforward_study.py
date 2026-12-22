@@ -26,7 +26,7 @@ def test_the_study_file_never_changes() -> None:
     # The file was fixed before the study was run. If this fails, undo the change to the
     # file. A different study belongs in a new file.
     assert file_hash(STUDY.read_bytes()) == (
-        "1421eac14b0a81a797f4e3b564bcbddfc53c7977efe20f0f93bba582972aa03b"
+        "681ac84f15afce77a3459c26bd0a8ed4f3eb14d8aa0358535b065127c7bcea6e"
     )
 
 

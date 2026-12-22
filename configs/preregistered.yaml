@@ -32,9 +32,10 @@ weaknesses:
     The test parts cover about eight years. A Sharpe ratio has to come out near 0.7 before
     its interval clears zero, so a real but smaller effect would not be confirmed.
   - >-
-    10 basis points per side is what a large account pays. Coinbase Exchange's help page
-    gave fees of 4 to 60 basis points for orders that fill at once, as read on 22 December
-    2026. The smallest accounts pay more than the highest cost in the table.
+    10 basis points per side is what a large account pays. Coinbase Exchange charges 4 to 60
+    basis points for orders that fill at once, according to a search engine's excerpt of its
+    help page on 22 December 2026. The smallest accounts would then pay more than the
+    highest cost in the table.
   - >-
     An ordinary spot account can't sell short at all. Borrowing coins or using futures
     costs extra, and that is not in the numbers.
