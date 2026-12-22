@@ -6,7 +6,7 @@ from decimal import Decimal
 import numpy as np
 import polars as pl
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from numpy.typing import NDArray
 
@@ -77,12 +77,18 @@ def curve(returns: NDArray[np.float64], start: float = 1_000_000.0) -> list[floa
 
 
 @given(st.lists(st.floats(min_value=1.0, max_value=1e7), min_size=2, max_size=60))
+@example([9999999.0, 1.0, 9999999.0, 1.0])
 def test_returns_compounding_matches_equity_curve(equity: list[float]) -> None:
     table = equity_table(equity)
     returns = bar_returns(table)
     assert len(returns) == len(equity) - 1
-    rebuilt = equity[0] * np.cumprod(1 + returns)
-    np.testing.assert_allclose(rebuilt, equity[1:], rtol=1e-9)
+    values = table["equity"].cast(pl.Float64).to_numpy()  # rounded to 12 places
+    rebuilt = values[0] * np.cumprod(1 + returns)
+    # A return is rounded next to 1, so a step that leaves a small share of the money
+    # keeps fewer digits of it. This is that rounding, added up: 2e-15 for a normal step.
+    growth = values[1:] / values[:-1]
+    allowed = 4 * np.finfo(np.float64).eps * np.cumsum(1 + 1 / growth)
+    assert (np.abs(rebuilt / values[1:] - 1) <= allowed).all()
 
 
 def test_first_return_belongs_to_the_second_row() -> None:
