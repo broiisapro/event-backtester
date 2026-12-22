@@ -19,11 +19,20 @@
 | `evbt/data/store.py` | Price files, with a manifest that has a checksum for each |
 | `evbt/data/handler.py` | `BarHandler`, the `DataHandler` that can't show the future |
 | `evbt/data/fetch_coinbase.py` | Downloads daily and hourly prices from Coinbase |
+| `evbt/data/fetch_tiingo.py` | Downloads daily prices of US funds and shares from Tiingo, with a free key |
+| `evbt/data/checks.py` | Looks for what's broken or odd in a data folder |
 | `evbt/data/commands.py` | The `evbt data` commands |
 | `evbt/execution/bar_broker.py` | `BarBroker`: fills with spread, slippage, fees, delay and a volume limit |
 | `evbt/ledger.py` | `CashLedger`: exact accounts for long and short positions |
 | `evbt/eval/metrics.py` | Return, risk and trading figures, and the Sharpe ratio with its intervals |
 | `evbt/eval/dsr.py` | The deflated Sharpe ratio |
+| `evbt/eval/walkforward.py` | Chooses settings on each train part and tests them on the next |
+| `evbt/eval/costs.py` | The same study at other trading costs |
+| `evbt/eval/study.py` | A finished study on disk, and the numbers it's judged by |
+| `evbt/eval/commands.py` | The `evbt walkforward` command |
+| `evbt/report/verdict.py` | What a study's numbers allow anyone to say, by fixed rules |
+| `evbt/report/render.py` | Builds the report, one HTML file that works offline |
+| `evbt/report/commands.py` | The `evbt report` command |
 | `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult`, and `replay`, the loop itself |
 | `evbt/runs.py` | `run_to_folder`: from settings to files, with a `RunManifest` to repeat the run from |
 | `evbt/cli.py` | The `evbt` command |
