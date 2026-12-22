@@ -1,0 +1,196 @@
+"""Price files and the manifest that vouches for them.
+
+Under a data folder, bars are at ``bars/<source>/<granularity>/<symbol>.parquet``
+with the columns of ``Bar``, and ``manifest.json`` records the source, range, row
+count and SHA-256 of each file. Every table is checked before it is written, and
+every file against its checksum before it is read.
+
+One process writes to a data folder at a time.
+"""
+
+import hashlib
+import io
+import os
+import re
+from pathlib import Path
+
+import msgspec
+import polars as pl
+
+BAR_SCHEMA = pl.Schema(
+    {
+        "symbol": pl.String,
+        "ts_open": pl.Int64,
+        "ts_close": pl.Int64,
+        "open": pl.Float64,
+        "high": pl.Float64,
+        "low": pl.Float64,
+        "close": pl.Float64,
+        "volume": pl.Float64,
+    }
+)
+PRICES = ("open", "high", "low", "close")
+MANIFEST = "manifest.json"
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+class StoreError(Exception):
+    """A table that can't be kept, or a file that can't be trusted."""
+
+
+class FileEntry(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """What the manifest says about one file. Times are microseconds since 1970, UTC."""
+
+    source: str
+    granularity: str
+    symbol: str
+    first_ts_open: int
+    last_ts_close: int
+    rows: int
+    sha256: str
+    downloaded_at: int | None = None
+
+
+class _Manifest(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    files: dict[str, FileEntry]
+
+
+def check_bars(frame: pl.DataFrame, symbol: str) -> None:
+    """Raise ``StoreError`` unless ``frame`` is a sound table of bars for ``symbol``."""
+    if frame.schema != BAR_SCHEMA:
+        raise StoreError(f"{symbol}: columns must be {dict(BAR_SCHEMA)}, got {dict(frame.schema)}")
+    if frame.is_empty():
+        raise StoreError(f"{symbol}: no rows")
+
+    def refuse(bad: pl.Expr, problem: str) -> None:
+        rows = frame.filter(bad)
+        if not rows.is_empty():
+            raise StoreError(
+                f"{symbol}: {problem} in {rows.height} row(s), "
+                f"first at ts_close {rows['ts_close'][0]}"
+            )
+
+    refuse(
+        pl.any_horizontal(
+            pl.all().is_null(),
+            pl.col(*PRICES, "volume").is_finite().not_().fill_null(True),
+        ),
+        "empty value",
+    )
+    refuse(pl.col("symbol") != symbol, "another symbol")
+    refuse(pl.col("ts_open") >= pl.col("ts_close"), "ts_open not before ts_close")
+    refuse(
+        pl.col("ts_open").is_duplicated() | pl.col("ts_close").is_duplicated(),
+        "duplicate time",
+    )
+    refuse(
+        (pl.col("ts_open").diff() < 0) | (pl.col("ts_close").diff() < 0),
+        "time not sorted",
+    )
+    refuse(pl.col("high") < pl.col("low"), "high below low")
+    refuse(pl.col("low") <= 0, "price not above zero")
+    refuse(
+        (pl.min_horizontal("open", "close") < pl.col("low"))
+        | (pl.max_horizontal("open", "close") > pl.col("high")),
+        "open or close outside low to high",
+    )
+    refuse(pl.col("volume") < 0, "negative volume")
+
+
+def bars_path(source: str, granularity: str, symbol: str) -> str:
+    """Where a file sits inside a data folder, which is also its name in the manifest."""
+    for name in (source, granularity, symbol):
+        if not _NAME.fullmatch(name):
+            raise StoreError(f"not a usable name: {name!r}")
+    return f"bars/{source}/{granularity}/{symbol}.parquet"
+
+
+def write_bars(
+    root: Path,
+    frame: pl.DataFrame,
+    *,
+    source: str,
+    granularity: str,
+    symbol: str,
+    downloaded_at: int | None = None,
+) -> Path:
+    """Check ``frame``, write it in place of any older file, and list it in the manifest."""
+    key = bars_path(source, granularity, symbol)
+    check_bars(frame, symbol)
+    files = read_manifest(root)
+
+    buffer = io.BytesIO()
+    # One chunk, so the bytes depend on the rows alone and not on how they were collected.
+    frame.rechunk().write_parquet(buffer)
+    content = buffer.getvalue()
+
+    files[key] = FileEntry(
+        source=source,
+        granularity=granularity,
+        symbol=symbol,
+        first_ts_open=int(frame["ts_open"][0]),
+        last_ts_close=int(frame["ts_close"][-1]),
+        rows=frame.height,
+        sha256=hashlib.sha256(content).hexdigest(),
+        downloaded_at=downloaded_at,
+    )
+    _replace(root / key, content)
+    manifest = msgspec.json.encode(_Manifest(files), order="sorted")
+    _replace(root / MANIFEST, msgspec.json.format(manifest, indent=2) + b"\n")
+    return root / key
+
+
+def read_bars(root: Path, *, source: str, granularity: str, symbol: str) -> pl.DataFrame:
+    """Read one file, after making sure it is the one the manifest describes."""
+    key = bars_path(source, granularity, symbol)
+    entry = read_manifest(root).get(key)
+    if entry is None:
+        raise StoreError(f"{key} is not in the manifest of {root}")
+    try:
+        content = (root / key).read_bytes()
+    except FileNotFoundError:
+        raise StoreError(f"{root / key} is missing") from None
+    # The bytes that were checked are the bytes that get parsed.
+    if hashlib.sha256(content).hexdigest() != entry.sha256:
+        raise StoreError(f"{root / key} does not match its checksum in the manifest")
+    frame = pl.read_parquet(io.BytesIO(content))
+    check_bars(frame, symbol)
+    return frame
+
+
+def read_manifest(root: Path) -> dict[str, FileEntry]:
+    """Every file of a data folder by its path inside it, sorted. Empty if there is none."""
+    path = root / MANIFEST
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    try:
+        files = msgspec.json.decode(content, type=_Manifest).files
+    except msgspec.MsgspecError as error:
+        raise StoreError(f"unreadable manifest {path}: {error}") from None
+    return dict(sorted(files.items()))
+
+
+def data_hash(root: Path) -> str:
+    """SHA-256 of the manifest without its download times: the same data, the same hash."""
+    files = read_manifest(root)
+    if not files:
+        raise StoreError(f"no data listed in the manifest of {root}")
+    timeless = {key: msgspec.structs.replace(e, downloaded_at=None) for key, e in files.items()}
+    return hashlib.sha256(msgspec.json.encode(_Manifest(timeless), order="sorted")).hexdigest()
+
+
+def _replace(path: Path, content: bytes) -> None:
+    """Write through a temporary file, so ``path`` is never left half written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
