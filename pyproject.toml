@@ -1,0 +1,61 @@
+[project]
+name = "evbt"
+version = "0.1.0"
+description = "Deterministic event-driven backtester with as-of data access, realistic fills and an exact ledger"
+requires-python = ">=3.12"
+authors = [{ name = "Moksh Siruvani" }]
+dependencies = [
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "msgspec>=0.23.0",
+    "numpy>=2.5.5",
+    "plotly>=7.2.0",
+    "polars>=2.2.0",
+    "pyarrow>=27.0.0",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+    "scipy>=1.18.1",
+    "tenacity>=9.2.1",
+    "typer>=0.29.5",
+]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.177.3",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "scipy-stubs>=1.18.1.1",
+    "types-pyyaml>=6.0.12",
+]
+
+[build-system]
+requires = ["hatchling>=1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["evbt"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I",  # pycodestyle, pyflakes, import order
+    "B", "C4", "SIM", "RUF", "UP",  # likely bugs and dated syntax
+    "DTZ",  # datetimes without a timezone
+    "NPY",  # numpy's old global random state
+    "PT",  # pytest style
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
