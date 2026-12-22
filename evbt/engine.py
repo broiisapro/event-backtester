@@ -43,13 +43,23 @@ def run_backtest(
     *,
     start: int | None = None,
     end: int | None = None,
+    close_out: bool = False,
 ) -> RunResult:
     """Run the config's strategy over the handler's bars.
 
     A bar is in the run if ``ts_open >= start`` and ``ts_close <= end``, so runs that
     share a boundary share no bar. None means no limit. Bars before ``start`` can be
     read through ``history``, but nothing is decided, traded or valued on them. Bars
-    after ``end`` are never read.
+    after ``end`` are never read, except to close out.
+
+    With ``close_out``, positions still held at ``end`` are closed. After the last moment
+    every waiting order is cancelled, including those the strategy has just sent, and
+    one market order per position goes to the broker. The run then reads on past ``end``
+    only until nothing is held or the bars run out. The strategy isn't called on those
+    moments. Fills, costs and marks are booked as usual, so the equity table gets rows
+    after ``end``. An order the bars ran out on is in ``open_orders``. An asset whose
+    bars have stopped for good can't be sold, so holding one reads to the last bar.
+    With ``end=None`` it changes nothing.
 
     The handler must be fresh: ``ValueError`` if it has already handed out a bar.
     """
@@ -61,6 +71,7 @@ def run_backtest(
         build_strategy(config),
         start=start,
         end=end,
+        close_out=close_out,
     )
     equity, trades, book = ledger.tables()
     return RunResult(
@@ -80,64 +91,128 @@ def replay(
     *,
     start: int | None = None,
     end: int | None = None,
+    close_out: bool = False,
 ) -> tuple[OpenOrder, ...]:
     """Take the parts through every moment, and return the orders left waiting.
 
-    The bounds are those of ``run_backtest``. The results are in the ledger. At each
-    moment, in this order: the broker sees every bar and fills older orders, the ledger
-    books the fills and values the account, the strategy hears of each fill and is then
-    asked once what to do, and its new orders go to the broker.
+    The bounds and ``close_out`` are those of ``run_backtest``. The results are in the
+    ledger. At each moment, in this order: the broker sees every bar and fills older
+    orders, the ledger books the fills and values the account, the strategy hears of
+    each fill and is then asked once what to do, and its new orders go to the broker.
     """
     if handler.now is not None:
         raise ValueError("the handler has already handed out a bar; a run needs a fresh one")
-    queue = EventQueue()
-    order_ids = count(1)
-    closes: dict[str, float] = {}
-    waiting: dict[int, tuple[OrderEvent, Decimal]] = {}
-
+    loop = _Loop(handler, broker, ledger, start)
     for ts, bars in _moments(handler, end):
-        for market in bars:
-            closes[market.bar.symbol] = market.bar.close
-            if start is None or market.bar.ts_open >= start:
-                queue.push(market)
-        if not len(queue):
-            continue
+        fills = loop.book(ts, bars)
+        if fills is not None:
+            loop.ask(strategy, ts, fills)
+    if close_out and end is not None and loop.last_moment is not None:
+        loop.send_closing_orders(loop.last_moment)
+        if loop.waiting:
+            for ts, bars in _moments(handler, None):
+                loop.book(ts, bars)
+                if not loop.waiting:
+                    break
+    return tuple(
+        OpenOrder(order=order, remaining=float(left))
+        for _, (order, left) in sorted(loop.waiting.items())
+    )
 
+
+class _Loop:
+    """What a run keeps between moments."""
+
+    def __init__(
+        self, handler: DataHandler, broker: Broker, ledger: Ledger, start: int | None
+    ) -> None:
+        self._handler, self._broker, self._ledger, self._start = handler, broker, ledger, start
+        self._queue = EventQueue()
+        self._order_ids = count(1)
+        self._closes: dict[str, float] = {}
+        self.waiting: dict[int, tuple[OrderEvent, Decimal]] = {}
+        """Orders at the broker by id, each with the units still to fill."""
+        self.last_moment: int | None = None
+        """The last moment that was booked, or None if there was none."""
+
+    def book(self, ts: int, bars: list[MarketEvent]) -> list[FillEvent] | None:
+        """Fill older orders and value the account. None if no bar is in the run yet."""
+        for market in bars:
+            self._closes[market.bar.symbol] = market.bar.close
+            if self._start is None or market.bar.ts_open >= self._start:
+                self._queue.push(market)
+        if not len(self._queue):
+            return None
         # Everything here has the same time, so fills come out after the last bar.
         fills: list[FillEvent] = []
-        while len(queue):
-            event = queue.pop()
+        while len(self._queue):
+            event = self._queue.pop()
             if isinstance(event, MarketEvent):
-                for fill in broker.on_market_event(event):
-                    queue.push(fill)
+                for fill in self._broker.on_market_event(event):
+                    self._queue.push(fill)
             elif isinstance(event, FillEvent):
-                _settle(waiting, event)
-                ledger.apply_fill(event)
+                self._settle(event)
+                self._ledger.apply_fill(event)
                 fills.append(event)
-        ledger.mark(ts, closes)
+        self._ledger.mark(ts, self._closes)
+        self.last_moment = ts
+        return fills
 
+    def ask(self, strategy: Strategy, ts: int, fills: list[FillEvent]) -> None:
+        """Tell the strategy of its fills, ask it once what to do, and send its orders."""
         # Orders and signals go through the queue too. A context kept from an earlier
         # moment can't trade: its events are in the past, which the queue refuses.
         ctx = make_context(
             ts,
-            handler,
-            ledger.snapshot(),
-            next_order_id=lambda: next(order_ids),
-            send=queue.push,
+            self._handler,
+            self._ledger.snapshot(),
+            next_order_id=lambda: next(self._order_ids),
+            send=self._queue.push,
         )
         for fill in fills:
             strategy.on_fill(ctx, fill)
         strategy.on_bar(ctx)
-        while len(queue):
-            event = queue.pop()
-            if isinstance(event, OrderEvent):
-                waiting[event.order_id] = (event, Decimal(repr(event.qty)))
-                broker.submit(event)
+        self._send_orders()
 
-    return tuple(
-        OpenOrder(order=order, remaining=float(left))
-        for _, (order, left) in sorted(waiting.items())
-    )
+    def send_closing_orders(self, ts: int) -> None:
+        """Cancel every waiting order, and order the opposite of every position."""
+        for order_id in sorted(self.waiting):
+            self._broker.cancel(order_id)
+        self.waiting.clear()
+        for symbol, units in sorted(self._ledger.snapshot().positions.items()):
+            self._queue.push(
+                OrderEvent(
+                    ts=ts,
+                    order_id=next(self._order_ids),
+                    symbol=symbol,
+                    side="sell" if units > 0 else "buy",
+                    qty=float(abs(units)),
+                    kind="market",
+                )
+            )
+        self._send_orders()
+
+    def _send_orders(self) -> None:
+        while len(self._queue):
+            event = self._queue.pop()
+            if isinstance(event, OrderEvent):
+                self.waiting[event.order_id] = (event, Decimal(repr(event.qty)))
+                self._broker.submit(event)
+
+    def _settle(self, fill: FillEvent) -> None:
+        """Take a fill off its order. A broker that fills too much is a bug, so it raises."""
+        if fill.order_id not in self.waiting:
+            raise RuntimeError(
+                f"fill {fill.fill_id} is for order {fill.order_id}, which isn't waiting"
+            )
+        order, left = self.waiting[fill.order_id]
+        left -= Decimal(repr(float(fill.qty)))
+        if left < 0:
+            raise RuntimeError(f"fill {fill.fill_id} takes order {fill.order_id} over its size")
+        if left:
+            self.waiting[fill.order_id] = (order, left)
+        else:
+            del self.waiting[fill.order_id]
 
 
 def _moments(handler: DataHandler, end: int | None) -> Iterator[tuple[int, list[MarketEvent]]]:
@@ -147,17 +222,3 @@ def _moments(handler: DataHandler, end: int | None) -> Iterator[tuple[int, list[
         while handler.peek_ts() == ts and (event := handler.next_event()) is not None:
             bars.append(event)
         yield ts, bars
-
-
-def _settle(waiting: dict[int, tuple[OrderEvent, Decimal]], fill: FillEvent) -> None:
-    """Take a fill off its order. A broker that fills too much is a bug, so it raises."""
-    if fill.order_id not in waiting:
-        raise RuntimeError(f"fill {fill.fill_id} is for order {fill.order_id}, which isn't waiting")
-    order, left = waiting[fill.order_id]
-    left -= Decimal(repr(float(fill.qty)))
-    if left < 0:
-        raise RuntimeError(f"fill {fill.fill_id} takes order {fill.order_id} over its size")
-    if left:
-        waiting[fill.order_id] = (order, left)
-    else:
-        del waiting[fill.order_id]
