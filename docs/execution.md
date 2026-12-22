@@ -1,0 +1,100 @@
+# Execution and accounts
+
+How an order becomes a fill, what it costs, and how the account keeps track. `evbt/execution/bar_broker.py` does the first two and `evbt/ledger.py` the last. [Architecture](architecture.md) has the order of steps at one moment.
+
+## When an order fills
+
+A bar can only fill an order that was sent **at or before the bar's open**. The bar whose close led to the order opened earlier, so it never can. The same rule covers mixed bar lengths: if an hourly bar triggers an order for an asset with daily bars, the day already under way doesn't fill it. The next day does.
+
+| Order | Fills | At |
+|---|---|---|
+| Market | On the first bar allowed | The open, plus or minus spread and slippage |
+| Limit to buy | On the first bar allowed with `low <= limit` | `min(open, limit)` |
+| Limit to sell | On the first bar allowed with `high >= limit` | `max(open, limit)` |
+
+- **Delay.** With `delay_bars: 2`, two bars of the asset that could have filled the order pass first.
+- **Size.** With `max_participation: 0.1`, all orders for an asset together get at most a tenth of a bar's volume, the lowest order id first. The rest of an order waits for the next bar. A bar without volume fills nothing, whatever the settings.
+- **Limit orders** stay until they're filled or cancelled. If the limit was reached inside the bar, nobody knows when, so `exec_ts` is the bar's close: the latest it can have been.
+- **Sizes** have 8 decimal places and are rounded down. A part of an order with more than 15 digits is cut to 15 if a float can't hold it exactly, so splitting an order of 1234567890.1234567 units can take one more bar for the last few millionths.
+
+## What it costs
+
+All settings are in `CostConfig`, per side, and zero unless set.
+
+```
+cost  = half_spread_bps / 10000 + slippage
+price = open × (1 + cost)   for a buy
+price = open × (1 - cost)   for a sale
+fee   = price × qty × fee_bps / 10000 + fee_fixed
+```
+
+`slippage` is either a fixed number of basis points (`bps / 10000`) or a share of the bar's range (`k × (high - low) / open`). The second makes trading dearer on wild days. It uses the range of the bar that fills the order, which the strategy hadn't seen when it decided. That's fine for a cost, and the strategy is never shown it early.
+
+The spread is in the price and the fee isn't. The fee is charged once per fill, so an order filled in three parts pays `fee_fixed` three times. Limit orders pay the fee but no spread or slippage. If costs would eat the whole price of a sale, the run stops with an error.
+
+## The account
+
+The ledger books positions at **average cost**, long or short. Adding to a position changes its average; reducing it books a gain or loss and leaves the average alone. A trade that crosses zero closes the whole old position first and opens the rest at the new price. Gains are before fees, which have their own column.
+
+At every moment, equity is worked out twice:
+
+```
+equity = cash + sum of (units × last close)
+equity = starting cash + realized gains + unrealized gains - fees
+```
+
+If the two differ by more than 0.000000001 USD, the run stops with a `LedgerError`.
+
+Amounts are exact decimals. Each is rounded to 12 places once, when it's booked, and only added up after that, so the saved tables add up too. A position keeps its total cost rather than its average, because an average has to be rounded and the error would grow with the size of the position.
+
+Rows are only ever added. A fill that arrives twice, out of order, or for a moment already closed is refused.
+
+## A worked example
+
+An account holds 100,000 USD. On Monday's close a strategy sends a market order to sell 300 units short. The costs are a half-spread of 10 bps, slippage of 0.05 × range, a fee of 10 bps plus 1 USD, and at most 10 % of a bar's volume.
+
+| | Open | High | Low | Close | Volume |
+|---|---|---|---|---|---|
+| Tuesday | 50 | 52 | 48 | 49 | 2000 |
+| Wednesday | 48 | 48.42 | 46.5 | 47 | 2000 |
+
+Each day allows 200 units, so the order takes both days:
+
+| | Tuesday | Wednesday |
+|---|---|---|
+| Units | 200 | 100 |
+| Slippage | 0.05 × 4 ÷ 50 = 40 bps | 0.05 × 1.92 ÷ 48 = 20 bps |
+| Price | 50 × (1 - 0.0050) = 49.75 | 48 × (1 - 0.0030) = 47.856 |
+| Received | 9950 | 4785.6 |
+| Fee | 9.95 + 1 = 10.95 | 4.7856 + 1 = 5.7856 |
+
+At Wednesday's close:
+
+- Cash is 100000 + 9950 - 10.95 + 4785.6 - 5.7856 = **114718.8644**.
+- The 300 units owed are worth 300 × 47 = 14100, so equity is **100618.8644**.
+- The other way: they were sold for 14735.6, so the unrealized gain is 635.6. Less 16.7356 in fees, that's 618.8644 more than at the start.
+
+`tests/test_broker_ledger.py` runs this example and checks its numbers against this page.
+
+## Using it from Python
+
+```python
+from evbt.config import CostConfig
+from evbt.execution.bar_broker import BarBroker
+from evbt.ledger import CashLedger
+
+broker = BarBroker(CostConfig(half_spread_bps=5, fee_bps=10))
+ledger = CashLedger(initial_cash=100_000)
+```
+
+`BarBroker` has `submit`, `cancel` and `on_market_event`; `CashLedger` has `apply_fill`, `mark`, `snapshot` and `tables`. They follow `Broker` and `Ledger` in `evbt/protocols.py`, which say what each call promises and raises. Each serves one run.
+
+## What isn't modelled
+
+- **Borrowing costs.** Shorting is free, and always possible. In reality someone lends the asset and charges for it.
+- **Funding and interest.** Cash earns nothing, and negative cash costs nothing.
+- **Margin.** Nothing stops an account from borrowing without limit or going below zero. The strategy has to size its positions.
+- **Your own effect on the price.** A large order pays the same per unit as a small one, and the next bar is the same whether you traded or not. `max_participation` only limits how much trades.
+- **The queue.** A limit order fills as soon as the bar touches its limit. In a real market the orders ahead of it go first, and some touches wouldn't have filled it. So limit orders look better here than they are.
+- **What happened inside a bar.** Highs and lows have no time, so two limit orders on the same bar can both fill even if the price couldn't have reached them in that order.
+- **Assets that go to zero.** A price has to be above zero.

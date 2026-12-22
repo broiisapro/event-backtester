@@ -81,6 +81,15 @@ def test_two_orders_share_the_volume_of_a_bar_by_id() -> None:
     assert [(f.order_id, f.qty) for f in second] == [(2, 50)]
 
 
+def test_a_very_large_volume_limit_leaves_no_crumbs_for_the_next_order() -> None:
+    # A tenth is 333333333.33333333, which has more digits than a float can hold.
+    broker = BarBroker(CostConfig(max_participation=0.1, fee_fixed=1))
+    broker.submit(market(1, 0, qty=1e10))
+    broker.submit(market(2, 0, qty=1e10))
+    (fill,) = broker.on_market_event(bar(1, volume=3333333333.3333333))
+    assert (fill.order_id, fill.qty) == (1, 333333333.333333)
+
+
 def test_a_limit_order_out_of_reach_uses_up_no_volume() -> None:
     broker = BarBroker(CostConfig(max_participation=0.1))
     broker.submit(limit(1, 0, "buy", 50, qty=100))
