@@ -76,6 +76,14 @@ At Wednesday's close:
 
 `tests/test_broker_ledger.py` runs this example and checks its numbers against this page.
 
+## The order book
+
+`evbt/book/l2.py` has `L2Book`: the bids and asks of one asset, kept up to date from an exchange's messages. Prices are whole ticks and sizes whole lots, so they compare exactly.
+
+- A `BookSnapshot` replaces the whole book. A `BookChange` gives the new total at one price, and zero removes the level. Changes before the first snapshot are left out.
+- `best`, `levels` and `size_at` read it. `levels(side, n)` goes from the best price outwards.
+- **A crossed book is repaired.** A bid at or above an ask can't last, because the two would have traded. If a change leads to that, the newer level stays and the older levels it crosses on the other side are dropped. `dropped_levels` counts them, so a stream with many gaps shows. A snapshot that is crossed in itself raises an error.
+
 ## Using it from Python
 
 ```python
