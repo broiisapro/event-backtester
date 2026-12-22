@@ -2,9 +2,9 @@
 
 A backtesting engine built like trading infrastructure. There is one event clock, and a strategy can't read a price before it exists. A simulated broker charges spread, slippage and fees, and fills orders on later bars. An exact ledger has to add up on every bar.
 
-**This is work in progress.** The engine, broker, ledger and price handling are in place. Testing over rolling periods, the report and the first study are still to come. There is no result yet, good or bad.
+**This is work in progress.** The engine, broker, ledger, price handling, testing over rolling periods and the report are in place. The first study is written down but has not been run on real prices, so there is no result yet, good or bad.
 
-The study will test one momentum strategy on a few coins. Its settings and its pass mark will be fixed in this repository before it is run on real prices, and the result will be published whatever it says.
+The study will test one momentum strategy on a few coins. Its settings and its pass mark are in [configs/preregistered.yaml](configs/preregistered.yaml), written before the first run. The result will be published whatever it says.
 
 ## Install and test
 
@@ -21,4 +21,8 @@ The tests use made-up prices and need no network.
 
 ## Read more
 
-[docs/architecture.md](docs/architecture.md) explains the parts, the order of steps at each moment, and when an order fills.
+- [Architecture](docs/architecture.md): the parts, and the order of steps at each moment
+- [The engine](docs/engine.md): running a config and writing a strategy
+- [Price data](docs/data.md): where prices come from and how they're checked
+- [Execution and accounts](docs/execution.md): when an order fills, what it costs, and how the account keeps track
+- [Evaluation](docs/evaluation.md): how a study is run and judged, with every formula and its source

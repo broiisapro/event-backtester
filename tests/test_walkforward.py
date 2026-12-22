@@ -19,7 +19,8 @@ from evbt.config import (
     WindowsConfig,
 )
 from evbt.data.handler import BarHandler
-from evbt.eval.metrics import bar_returns, round_trips
+from evbt.engine import run_backtest
+from evbt.eval.metrics import bar_returns, round_trips, sharpe_per_bar
 from evbt.eval.walkforward import (
     WalkForward,
     WindowError,
@@ -144,6 +145,15 @@ def test_every_setting_runs_over_the_whole_test_period(study: WalkForward) -> No
     assert study.trials["setting"].to_list() == study.train["setting"].to_list()[:6]
     assert study.trials["sharpe_per_bar"].is_finite().all()
     assert study.trials["sharpe_per_bar"].n_unique() == 6
+    config = study_config()
+    for setting, sharpe in zip(config.grid.settings(), study.trials["sharpe_per_bar"], strict=True):
+        whole = run_backtest(
+            config.run_for(setting),
+            BarHandler(prices()),
+            start=study.windows[0].test_start,
+            end=study.windows[-1].test_end,
+        )
+        assert sharpe == sharpe_per_bar(bar_returns(whole.equity))
 
 
 # Joining
@@ -186,6 +196,28 @@ def test_closing_a_window_is_paid_for_on_the_next_day(study: WalkForward) -> Non
     gain = sum(float(q) * (opens[s] - closes[s]) for s, q in held.iter_rows())
     expected = float(before["equity"].item()) + gain - fee
     assert float(day["equity"].item()) == pytest.approx(expected, rel=1e-9)
+
+
+def test_later_prices_change_nothing_up_to_a_windows_first_day(study: WalkForward) -> None:
+    first_day = study.windows[1].test_start + DAY
+    bars = prices()
+    noise = np.random.default_rng(9).uniform(0.2, 5.0, size=bars.height)
+    noisy = bars.with_columns(
+        pl.when(pl.col("ts_open") >= first_day).then(pl.col(c) * noise).otherwise(c).alias(c)
+        for c in ("open", "high", "low", "close")
+    )
+    other = walk_forward(study_config(), handlers(noisy)).joined.equity
+    known = pl.col("ts") <= first_day
+    assert other.filter(known).equals(study.joined.equity.filter(known))
+    assert not other.equals(study.joined.equity)
+
+
+@pytest.mark.parametrize("slow", [{"delay_bars": 1}, {"max_participation": 0.001}])
+def test_a_study_that_may_take_days_to_close_is_refused(slow: dict[str, float]) -> None:
+    # The next window would start with money that is only known days later.
+    config = study_config(fee_bps=10.0, **slow)
+    with pytest.raises(ValueError, match=next(iter(slow))):
+        walk_forward(config, handlers(prices()))
 
 
 def test_all_fees_of_the_parts_are_in_the_joined_curve(study: WalkForward) -> None:

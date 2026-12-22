@@ -15,7 +15,7 @@ from itertools import count
 
 import polars as pl
 
-from evbt.config import RunConfig, Setting, WalkForwardConfig, WindowsConfig
+from evbt.config import CostConfig, RunConfig, Setting, WalkForwardConfig, WindowsConfig
 from evbt.engine import RunResult, run_backtest
 from evbt.eval.metrics import bar_returns, drawdowns, sharpe_per_bar
 from evbt.protocols import DataHandler
@@ -94,7 +94,11 @@ class WalkForward:
 
 
 def walk_forward(config: WalkForwardConfig, make_handler: HandlerFactory) -> WalkForward:
-    """Run the study. ``WindowError`` if there are too few prices for one window."""
+    """Run the study. ``WindowError`` if there are too few prices for one window.
+
+    ``ValueError`` if closing a window could take several days, see ``check_closing``.
+    """
+    check_closing(config.run.costs)
     windows = make_windows(config.windows, *_span(make_handler()))
     settings = config.grid.settings()
     train = _train(config, settings, windows, make_handler)
@@ -111,6 +115,20 @@ def walk_forward(config: WalkForwardConfig, make_handler: HandlerFactory) -> Wal
         trials=_trials(config, settings, windows, make_handler),
         summary=_summary(config, windows, chosen, train, joined),
     )
+
+
+def check_closing(costs: CostConfig) -> None:
+    """``ValueError`` if an order can be made to wait, by a delay or a size limit.
+
+    A window would then be closed over several days, and the next one would start with
+    money that is only known at the end of them.
+    """
+    if costs.delay_bars:
+        raise ValueError("a walk-forward has to close its windows at once: set delay_bars to 0")
+    if costs.max_participation is not None:
+        raise ValueError(
+            "a walk-forward has to close its windows at once: set max_participation to null"
+        )
 
 
 def make_windows(config: WindowsConfig, first: int, last: int) -> tuple[Window, ...]:
@@ -164,8 +182,8 @@ def run_tests(
     A window starts with the money the one before it ended with. What it still holds at
     its end is sold at the next open, and that belongs to the first day of the next
     window: a run can't trade on its first day, so no day is counted twice or left out.
-    If selling takes longer, because of a delay or a size limit, all of it still counts on
-    that day. An account with nothing left stops there.
+    An asset without a bar on that day is sold on its next one, and that still counts on
+    the first day. An account with nothing left stops there.
     """
     parts = []
     cash = config_for(chosen[0]).initial_cash
