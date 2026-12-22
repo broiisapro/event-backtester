@@ -16,7 +16,7 @@ EXACT = Context(prec=60)
 
 
 def exact(value: float) -> Decimal:
-    return Decimal(repr(value)).quantize(PLACES, context=EXACT)
+    return Decimal(repr(float(value))).quantize(PLACES, context=EXACT)
 
 
 class FakeLedger:
