@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Downloaded prices and generated output
+/data/
+/runs/
+/reports/
+
+# macOS and editors
+.DS_Store
+.idea/
+.vscode/
