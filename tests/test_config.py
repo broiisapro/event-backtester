@@ -182,6 +182,17 @@ def test_a_study_that_cannot_run_is_refused_before_anything_runs(
         parse_config(WALK.replace(old, new), WalkForwardConfig)
 
 
+def test_a_study_can_say_what_it_expects_and_where_it_is_weak() -> None:
+    plain = parse_config(WALK, WalkForwardConfig)
+    assert (plain.hypothesis, plain.weaknesses) == ("", ())
+    text = WALK + "hypothesis: Momentum survives costs.\nweaknesses:\n- Four coins, picked today.\n"
+    study = parse_config(text, WalkForwardConfig)
+    assert study.hypothesis == "Momentum survives costs."
+    assert study.weaknesses == ("Four coins, picked today.",)
+    assert parse_config(to_yaml(study), WalkForwardConfig) == study
+    assert config_hash(study) != config_hash(plain)
+
+
 def test_a_grid_can_vary_the_parameters_of_a_custom_strategy() -> None:
     custom: dict[str, Any] = {
         "name": "custom",

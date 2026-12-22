@@ -227,6 +227,11 @@ class WalkForwardConfig(_Settings):
     """Costs per side at which the test parts are run again for the cost table."""
     earlier_trials: int = Field(default=0, ge=0)
     """Settings tried in earlier studies. The deflated Sharpe ratio counts them too."""
+    hypothesis: str = ""
+    """What the study expects, written before it is run. The report prints it."""
+    weaknesses: tuple[str, ...] = ()
+    """Known limits of the study, one sentence each, written before it is run. The report
+    prints them."""
 
     @model_validator(mode="after")
     def _every_setting_can_run(self) -> Self:

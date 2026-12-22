@@ -1,0 +1,136 @@
+# The engine
+
+The engine takes a strategy through the past, one moment at a time, and writes down everything that happened. This page is about using it: running a config, writing a strategy, and knowing what it doesn't do. How the parts fit together is on the [architecture page](architecture.md).
+
+## Run a config
+
+```sh
+uv run evbt run configs/tsmom_synthetic.yaml --out runs/synth
+```
+
+That config makes its own prices from a seed, so there's nothing to download. The folder then holds `equity.parquet`, `trades.parquet`, `ledger.parquet` and `manifest.json`.
+
+| Option | Meaning |
+|---|---|
+| `--out` | Folder for the results. Tables already in it are replaced |
+| `--data` | Folder with the price files, for settings that use `kind: files` |
+| `--start` | First day to trade. Earlier bars are only read, to warm signals up |
+| `--end` | The day after the last one |
+
+The manifest has the settings in it, so it can repeat its own run:
+
+```sh
+uv run evbt run runs/synth/manifest.json --out runs/again
+```
+
+The tables come out identical, byte for byte, with the same code and package versions. If the price files have changed since, the run stops and says so.
+
+The exit code is 0 when the run worked, 1 when it failed and 2 when the settings or the options are wrong.
+
+## Write a strategy
+
+A strategy is a class with an `on_bar` method. This one buys when the price is at its highest in a while and sells when it's at its lowest. Save it as `breakout.py`:
+
+```python
+from evbt.strategy.base import BaseStrategy
+
+
+class Breakout(BaseStrategy):
+    """Hold an asset from a new high until a new low."""
+
+    def __init__(self, window: int) -> None:
+        self.window = window
+
+    def on_bar(self, ctx):
+        universe = ctx.universe()
+        for symbol in universe:
+            closes = ctx.history(symbol, ["close"], self.window)["close"]
+            if len(closes) < self.window:
+                continue
+            held = ctx.positions.get(symbol, 0.0)
+            if not held and closes[-1] == closes.max():
+                ctx.submit_order(symbol, "buy", ctx.equity / len(universe) / closes[-1])
+            elif held and closes[-1] == closes.min():
+                ctx.submit_order(symbol, "sell", held)
+```
+
+Then name it in a config, here `breakout.yaml`, as `module:Class`. The `params` are what the class is called with:
+
+```yaml
+data:
+  kind: synth
+  symbols: [AAA, BBB, CCC]
+  start: 2020-01-01
+  days: 1000
+costs:
+  half_spread_bps: 2
+  fee_bps: 10
+strategy:
+  name: custom
+  target: breakout:Breakout
+  params: {window: 50}
+```
+
+Run it from the folder the two files are in: `uv run evbt run breakout.yaml --out runs/breakout`. The module is looked up in the current folder after the installed packages.
+
+### What the context gives
+
+`on_bar` is called once per moment, after every bar of that moment. `on_fill` is called before it, once for each fill, and does nothing unless you override it.
+
+| | |
+|---|---|
+| `ctx.now` | The close of the bars that have just finished, in microseconds since 1970, UTC |
+| `ctx.equity` | Cash plus positions at those closes |
+| `ctx.positions` | Units held, negative for short. Assets not held are left out |
+| `ctx.universe()` | Assets that have had a bar by now |
+| `ctx.history(symbol, fields, n)` | The last `n` bars, oldest first. Fewer if there aren't that many |
+| `ctx.submit_order(symbol, side, qty)` | An order, which fills on the symbol's next bar at the earliest |
+| `ctx.signal(symbol, target_weight)` | A note of what you wanted. It trades nothing |
+
+Three things that are easy to get wrong:
+
+- **An order isn't a position yet.** With a delay or a limit on volume it can take several bars to fill, and `ctx.positions` only shows what has. Keep count of what's on its way, or you order it twice. `TimeSeriesMomentum` shows how.
+- **`n` counts bars, not days.** Days without a bar aren't filled in.
+- **Randomness needs a seed.** Use `numpy.random.default_rng` with a seed from `params`. Otherwise the run can't be repeated.
+
+## Why it can't see the future
+
+- `history` refuses any time after now with a `LookaheadError`, in the context and again in the data handler.
+- An order never fills on the bar that led to it, and a fill that happened before its order can't be created.
+- A test replaces everything after a moment with noise and runs again. Whatever was ordered, filled or booked up to that moment has to stay the same. The test is itself tested, with a strategy that peeks and a handler that is one bar off.
+
+This stops mistakes. It doesn't stop a strategy that opens the price files itself.
+
+## The reference strategy
+
+`TimeSeriesMomentum` goes long what has risen and short what has fallen. Its signal is the sign of the return from `lookback + skip` bars ago to `skip` bars ago. Each asset's weight is
+
+> signal × `target_vol` ÷ its realized volatility ÷ number of assets
+
+and if the weights add up to more than `max_gross`, all are scaled down by the same factor. The realized volatility is the sample standard deviation of the last `vol_window` returns, scaled to a year with `bars_per_year`. It uses the bar that has just closed, and the orders fill at the next open, so that isn't the future. An asset without enough history gets nothing, and its share stays in cash. It trades every `rebalance_every` moments.
+
+## Call it from Python
+
+```python
+from pathlib import Path
+
+from evbt.config import RunConfig, load_config
+from evbt.engine import run_backtest
+from evbt.runs import open_prices
+
+config = load_config(Path("configs/tsmom_synthetic.yaml"), RunConfig)
+prices = open_prices(config)
+result = run_backtest(config, prices.handler())
+print(result.equity.tail())
+```
+
+`open_prices` reads the prices once; every run needs a fresh `prices.handler()`. `run_backtest` also takes `start`, `end` and `close_out`, which closes what is still held at the end and counts the cost. `replay` is the loop without a config, for your own handler, broker or ledger.
+
+## Known limits
+
+- Bars only. There is no order book, and nothing is known about the order of prices within a bar.
+- A strategy can't cancel an order or list the ones it has waiting.
+- Everything is in USD, and prices are taken as the source adjusts them.
+- Short positions pay no borrowing cost, and nothing stops equity from going below zero.
+- An asset whose bars end keeps its last close as its value, and can't be sold any more.
+- The settings, prices and code decide the result. Other versions of the packages could change the last digits, which is why the manifest lists them.
