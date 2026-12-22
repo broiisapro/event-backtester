@@ -227,6 +227,28 @@ def test_a_strategy_from_the_current_folder_can_be_used(
     assert trades["qty"].cast(pl.Float64).to_list() == [2.0]
 
 
+def test_a_ruined_run_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "all_in.py").write_text(
+        "from evbt.strategy.base import BaseStrategy\n"
+        "class AllIn(BaseStrategy):\n"
+        "    def on_bar(self, ctx):\n"
+        "        if not ctx.positions:\n"
+        "            price = ctx.history('AAA', ['close'], 1)['close'].item()\n"
+        "            ctx.submit_order('AAA', 'sell', 50 * ctx.equity / price)\n"
+    )
+    raw = fake_config(days=60).model_dump(mode="json")
+    raw["strategy"] = {"name": "custom", "target": "all_in:AllIn"}
+    path = settings_file(tmp_path, RunConfig.model_validate(raw))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    code, output = evbt("run", path, "--out", tmp_path / "out")
+    assert code == 0, output
+    assert "stopped trading then" in output
+    equity = read_tables(tmp_path / "out").equity
+    assert equity.height == 60
+    assert equity["traded_notional"][-1] == 0
+
+
 def test_the_commit_is_only_given_for_code_under_version_control(tmp_path: Path) -> None:
     package = tmp_path / "package"
     package.mkdir()

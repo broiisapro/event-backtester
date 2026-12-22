@@ -11,6 +11,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Annotated
 
+import polars as pl
 import typer
 
 from evbt import __version__
@@ -104,6 +105,9 @@ def _run(
         f"{result.equity.height} moments, {result.trades.height} fills, "
         f"{len(result.open_orders)} orders still open at the end. Written to {out}"
     )
+    if (ruined := result.equity.filter(pl.col("equity") <= 0)).height:
+        day = dt.datetime.fromtimestamp(ruined["ts"][0] / 1_000_000, dt.UTC).date()
+        typer.echo(f"Equity was zero or less by {day}, so the run stopped trading then.")
 
 
 def build_app() -> typer.Typer:
