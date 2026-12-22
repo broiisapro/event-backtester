@@ -1,6 +1,7 @@
 """The Coinbase download, against a made-up server that answers the way the real one does."""
 
 import datetime as dt
+import os
 from pathlib import Path
 from typing import Any
 
@@ -344,3 +345,31 @@ def test_a_refused_download_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert code == 1
     assert "NOPE-USD" in output
     assert "404" in output
+
+
+def test_a_write_stopped_before_the_manifest_says_which_file_to_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    download(Server(now=FIRST + 3 * DAY), tmp_path)
+    path = tmp_path / "bars" / "coinbase" / "1d" / "BTC-USD.parquet"
+    before = path.read_bytes()
+    replace = os.replace
+
+    def stop_at_the_manifest(source: Path, target: Path) -> None:
+        if target.name == store.MANIFEST:
+            raise KeyboardInterrupt
+        replace(source, target)
+
+    monkeypatch.setattr("os.replace", stop_at_the_manifest)
+    with pytest.raises(KeyboardInterrupt):
+        download(Server(now=FIRST + 5 * DAY), tmp_path)
+    monkeypatch.undo()
+    assert path.read_bytes() != before  # the new file is in place, the manifest is old
+
+    with pytest.raises(store.StoreError, match="Delete it") as caught:
+        download(Server(now=FIRST + 5 * DAY), tmp_path)
+    assert str(path) in str(caught.value)
+
+    path.unlink()
+    download(Server(now=FIRST + 5 * DAY), tmp_path)
+    assert stored(tmp_path) == days(0, 5)

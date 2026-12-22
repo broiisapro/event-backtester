@@ -8,6 +8,7 @@ every file against its checksum before it is read.
 One process writes to a data folder at a time.
 """
 
+import datetime as dt
 import hashlib
 import io
 import os
@@ -50,46 +51,49 @@ class _Manifest(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 def check_bars(frame: pl.DataFrame, symbol: str) -> None:
     """Raise ``StoreError`` unless ``frame`` is a sound table of bars for ``symbol``."""
+    if problems := bar_problems(frame, symbol):
+        raise StoreError(f"{symbol}: " + "; ".join(problems))
+
+
+def bar_problems(frame: pl.DataFrame, symbol: str) -> list[str]:
+    """Everything that stops ``frame`` from being kept as the bars of ``symbol``."""
     if frame.schema != schemas.BARS:
-        raise StoreError(
-            f"{symbol}: columns must be {dict(schemas.BARS)}, got {dict(frame.schema)}"
-        )
+        return [f"columns must be {dict(schemas.BARS)}, got {dict(frame.schema)}"]
     if frame.is_empty():
-        raise StoreError(f"{symbol}: no rows")
-
-    def refuse(bad: pl.Expr, problem: str) -> None:
-        rows = frame.filter(bad)
-        if not rows.is_empty():
-            raise StoreError(
-                f"{symbol}: {problem} in {rows.height} row(s), "
-                f"first at ts_close {rows['ts_close'][0]}"
-            )
-
-    refuse(
-        pl.any_horizontal(
+        return ["no rows"]
+    rules = {
+        "empty value": pl.any_horizontal(
             pl.all().is_null(),
             pl.col(*PRICES, "volume").is_finite().not_().fill_null(True),
         ),
-        "empty value",
-    )
-    refuse(pl.col("symbol") != symbol, "another symbol")
-    refuse(pl.col("ts_open") >= pl.col("ts_close"), "ts_open not before ts_close")
-    refuse(
-        pl.col("ts_open").is_duplicated() | pl.col("ts_close").is_duplicated(),
-        "duplicate time",
-    )
-    refuse(
-        (pl.col("ts_open").diff() < 0) | (pl.col("ts_close").diff() < 0),
-        "time not sorted",
-    )
-    refuse(pl.col("high") < pl.col("low"), "high below low")
-    refuse(pl.col("low") <= 0, "price not above zero")
-    refuse(
-        (pl.min_horizontal("open", "close") < pl.col("low"))
-        | (pl.max_horizontal("open", "close") > pl.col("high")),
-        "open or close outside low to high",
-    )
-    refuse(pl.col("volume") < 0, "negative volume")
+        "another symbol": pl.col("symbol") != symbol,
+        "ts_open not before ts_close": pl.col("ts_open") >= pl.col("ts_close"),
+        "duplicate time": pl.col("ts_open").is_duplicated() | pl.col("ts_close").is_duplicated(),
+        "time not sorted": (pl.col("ts_open").diff() < 0) | (pl.col("ts_close").diff() < 0),
+        "high below low": pl.col("high") < pl.col("low"),
+        "price not above zero": pl.col("low") <= 0,
+        "open or close outside low to high": (
+            (pl.min_horizontal("open", "close") < pl.col("low"))
+            | (pl.max_horizontal("open", "close") > pl.col("high"))
+        ),
+        "negative volume": pl.col("volume") < 0,
+    }
+    problems = []
+    for problem, bad in rules.items():
+        rows = frame.filter(bad)
+        if not rows.is_empty():
+            first = format_time(rows["ts_close"][0])
+            problems.append(f"{problem} in {rows.height} row(s), first at ts_close {first}")
+    return problems
+
+
+def format_time(micros: int | None, *, day_only: bool = False) -> str:
+    """A time as people read it, in UTC. Anything that isn't one is shown as it is."""
+    try:
+        moment = dt.datetime.fromtimestamp(micros / 1_000_000, dt.UTC)  # type: ignore[operator]
+    except (TypeError, ValueError, OverflowError, OSError):
+        return str(micros)
+    return f"{moment:%Y-%m-%d}" if day_only else f"{moment:%Y-%m-%d %H:%M}"
 
 
 def bars_path(source: str, granularity: str, symbol: str) -> str:
@@ -149,10 +153,18 @@ def read_bars(root: Path, *, source: str, granularity: str, symbol: str) -> pl.D
         raise StoreError(f"{root / key} is missing") from None
     # The bytes that were checked are the bytes that get parsed.
     if hashlib.sha256(content).hexdigest() != entry.sha256:
-        raise StoreError(f"{root / key} does not match its checksum in the manifest")
+        raise StoreError(checksum_problem(root / key))
     frame = pl.read_parquet(io.BytesIO(content))
     check_bars(frame, symbol)
     return frame
+
+
+def checksum_problem(path: Path) -> str:
+    """What to say, and do, about a file that isn't the one the manifest describes."""
+    return (
+        f"{path} does not match its checksum in the manifest: it was changed, or writing it "
+        "stopped halfway. Delete it, then download or make it again."
+    )
 
 
 def read_manifest(root: Path) -> dict[str, FileEntry]:
