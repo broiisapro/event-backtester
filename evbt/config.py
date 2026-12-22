@@ -1,0 +1,344 @@
+"""Every setting of a run and of a study, read from YAML.
+
+Unknown keys are refused, so a typo can't quietly fall back to a default. Models can't
+be changed once made; use ``model_copy(update=...)`` or ``WalkForwardConfig.run_for``.
+"""
+
+import datetime as dt
+import hashlib
+import itertools
+import json
+from collections.abc import Hashable, Iterable, Mapping
+from difflib import get_close_matches
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self, cast
+
+import yaml
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    RootModel,
+    ValidationError,
+    model_validator,
+)
+
+type Scalar = bool | int | float | str  # a grid value keeps the type it is written with
+type Setting = dict[str, Scalar]
+
+
+class ConfigError(ValueError):
+    """The settings can't be used. The message says where and why, one line each."""
+
+
+def _no_repeats[T: Hashable](values: tuple[T, ...]) -> tuple[T, ...]:
+    for value in values:
+        if values.count(value) > 1:
+            raise ValueError(f"{value!r} is given twice")
+    return values
+
+
+def _sorted_symbols(symbols: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted(_no_repeats(symbols)))
+
+
+Symbols = Annotated[tuple[str, ...], Field(min_length=1), AfterValidator(_sorted_symbols)]
+Bps = Annotated[float, Field(ge=0, lt=10_000)]
+
+
+class _Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class SynthData(_Settings):
+    """Made-up daily prices from the run's seed. See ``evbt.synth.synth_bars``."""
+
+    kind: Literal["synth"]
+    symbols: Symbols
+    start: dt.date
+    days: int = Field(gt=0)
+    late_start_days: dict[str, int] = {}
+    """Days after ``start`` on which an asset's prices begin. Others begin at once."""
+    missing_share: float = Field(default=0.0, ge=0, lt=1)
+    """The chance that a day has no bar, for each asset and day."""
+    trend: float = Field(default=0.0, ge=0)
+    """Yearly size of the slow trends in the prices, up or down. 0 is a pure random walk."""
+
+    @model_validator(mode="after")
+    def _late_starts_make_sense(self) -> Self:
+        for symbol, days in self.late_start_days.items():
+            if symbol not in self.symbols:
+                raise ValueError(f"late_start_days names {symbol!r}, which isn't in symbols")
+            if not 0 <= days < self.days:
+                raise ValueError(
+                    f"late_start_days for {symbol!r} must be from 0 to {self.days - 1}"
+                )
+        return self
+
+
+class FileData(_Settings):
+    """Prices from ``<data folder>/bars/<source>/<granularity>/<symbol>.parquet``."""
+
+    kind: Literal["files"]
+    source: Literal["coinbase", "tiingo"]
+    granularity: Literal["1h", "1d"]
+    symbols: Symbols
+
+
+class FixedSlippage(_Settings):
+    """The same number of basis points of the price on every market order."""
+
+    kind: Literal["fixed"]
+    bps: Bps = 0.0
+
+
+class RangeSlippage(_Settings):
+    """``k * (high - low) / open`` of the bar that fills the order, as a share of the price."""
+
+    kind: Literal["range"]
+    k: float = Field(ge=0)
+
+
+class CostConfig(_Settings):
+    """What trading costs. Everything is per side, and nothing is charged by default."""
+
+    half_spread_bps: Bps = 0.0
+    slippage: Annotated[FixedSlippage | RangeSlippage, Field(discriminator="kind")] = FixedSlippage(
+        kind="fixed"
+    )
+    fee_bps: Bps = 0.0
+    """Share of the traded amount. Not part of the price."""
+    fee_fixed: float = Field(default=0.0, ge=0)
+    """USD per fill, on top of ``fee_bps``."""
+    delay_bars: int = Field(default=0, ge=0)
+    """An order can fill from the symbol's (1 + delay_bars)-th bar after it was sent."""
+    max_participation: float | None = Field(default=None, gt=0, le=1)
+    """Most of a bar's volume that orders for its symbol may take together. None: no limit."""
+
+
+class TsmomConfig(_Settings):
+    """Time-series momentum with volatility targeting.
+
+    Every length counts bars of the asset: days for daily prices.
+    """
+
+    name: Literal["tsmom"]
+    lookback: int = Field(gt=0)
+    """The signal is the sign of the return from ``lookback + skip`` bars ago to ``skip`` ago."""
+    skip: int = Field(default=0, ge=0)
+    target_vol: float = Field(default=0.20, gt=0)
+    """Yearly volatility each asset is sized to, before the total is shared out."""
+    vol_window: int = Field(default=60, ge=2)
+    """How many returns the realized volatility is measured over."""
+    max_gross: float = Field(default=1.0, gt=0)
+    """Most that all positions together may be, long plus short, as a share of equity."""
+    rebalance_every: int = Field(default=7, gt=0)
+    """Trade on every n-th moment, starting with the first."""
+    allow_short: bool = True
+    """If False, a falling asset is left out instead of sold short."""
+
+
+class CustomStrategyConfig(_Settings):
+    """A strategy of your own. ``target`` is ``module:Class``, called with ``params``."""
+
+    name: Literal["custom"]
+    target: str = Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+    params: dict[str, JsonValue] = {}
+
+
+class RunConfig(_Settings):
+    """One run: which prices, what trading costs, which strategy."""
+
+    seed: int = Field(default=0, ge=0)
+    """The only source of randomness."""
+    initial_cash: float = Field(default=1_000_000.0, gt=0)
+    bars_per_year: float = Field(default=365.0, gt=0)
+    """For yearly figures: 365 for daily crypto prices, 252 for daily fund prices."""
+    data: Annotated[SynthData | FileData, Field(discriminator="kind")]
+    costs: CostConfig = CostConfig()
+    strategy: Annotated[TsmomConfig | CustomStrategyConfig, Field(discriminator="name")]
+
+
+class GridConfig(RootModel[dict[str, Annotated[tuple[Scalar, ...], Field(min_length=1)]]]):
+    """The values to try for each strategy setting: ``{lookback: [30, 90], skip: [0, 7]}``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    @model_validator(mode="after")
+    def _values_differ(self) -> Self:
+        for name, values in self.root.items():
+            try:
+                _no_repeats(values)
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from None
+        return self
+
+    def settings(self) -> list[Setting]:
+        """Every combination, in the order that breaks ties.
+
+        Settings go by name and the last name changes fastest; values keep the order
+        they're declared in. The order of the names in the file therefore changes
+        neither the result nor the hash.
+        """
+        names = sorted(self.root)
+        combinations = itertools.product(*(self.root[name] for name in names))
+        return [dict(zip(names, values, strict=True)) for values in combinations]
+
+
+class WindowsConfig(_Settings):
+    """Rolling windows, in calendar years. Each test part follows its train part directly."""
+
+    train_years: int = Field(default=3, gt=0)
+    test_years: int = Field(default=1, gt=0)
+    step_years: int = Field(default=1, gt=0)
+    start: dt.date | None = None
+    """First day of the first train part. None: the day of the first bar."""
+    end: dt.date | None = None
+    """The day after the last one used. None: up to the last bar."""
+
+    @model_validator(mode="after")
+    def _windows_make_sense(self) -> Self:
+        if self.step_years != self.test_years:
+            raise ValueError(
+                "step_years must equal test_years, or test parts overlap or leave gaps"
+            )
+        if self.start is not None and self.end is not None and self.start >= self.end:
+            raise ValueError("start must be before end")
+        return self
+
+
+class WalkForwardConfig(_Settings):
+    """A study: choose settings on each train part, then judge them on the test part."""
+
+    run: RunConfig
+    grid: GridConfig
+    windows: WindowsConfig = WindowsConfig()
+    cost_levels_bps: Annotated[
+        tuple[Bps, ...], Field(min_length=1), AfterValidator(_no_repeats)
+    ] = (
+        0.0,
+        5.0,
+        10.0,
+        20.0,
+        50.0,
+    )
+    """Costs per side at which the test parts are run again for the cost table."""
+    earlier_trials: int = Field(default=0, ge=0)
+    """Settings tried in earlier studies. The deflated Sharpe ratio counts them too."""
+
+    @model_validator(mode="after")
+    def _every_setting_can_run(self) -> Self:
+        for setting in self.grid.settings():
+            self.run_for(setting)
+        return self
+
+    def run_for(self, setting: Mapping[str, Scalar]) -> RunConfig:
+        """The run with one grid setting put into its strategy.
+
+        ``ValueError`` if the strategy has no such setting or refuses the value.
+        """
+        old = self.run.strategy
+        if isinstance(old, CustomStrategyConfig):
+            known: Iterable[str] = old.params
+            values = old.model_dump() | {"params": {**old.params, **setting}}
+        else:
+            known = type(old).model_fields.keys() - {"name"}
+            values = old.model_dump() | dict(setting)
+        if unknown := sorted(setting.keys() - set(known)):
+            raise ValueError(
+                f"the grid varies {', '.join(unknown)}, which the strategy doesn't have"
+            )
+        try:
+            strategy = type(old).model_validate(values)
+        except ValidationError as error:
+            raise ValueError(f"grid setting {dict(setting)}: {_describe(error, values)}") from None
+        return self.run.model_copy(update={"strategy": strategy})
+
+
+class _Loader(yaml.SafeLoader):
+    """YAML's safe loader, but a repeated key is an error. Normally the last one wins."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise ConfigError(f"{key!r} is given twice, line {key_node.start_mark.line + 1}")
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+def parse_config[M: BaseModel](text: str, model: type[M]) -> M:
+    """Read settings from YAML text. Raises ``ConfigError``."""
+    try:
+        values = yaml.load(text, _Loader)
+    except yaml.YAMLError as error:
+        raise ConfigError(f"not valid YAML: {error}") from error
+    if not isinstance(values, dict):
+        raise ConfigError("expected settings as 'key: value' lines")
+    try:
+        return model.model_validate(values)
+    except ValidationError as error:
+        raise ConfigError(f"wrong settings:\n{_describe(error, values)}") from error
+
+
+def load_config[M: BaseModel](path: Path, model: type[M]) -> M:
+    """Read settings from a YAML file. Raises ``ConfigError``, with the file's name in it."""
+    try:
+        return parse_config(path.read_text(encoding="utf-8"), model)
+    except (OSError, UnicodeDecodeError, ConfigError) as error:
+        raise ConfigError(f"{path}: {error}") from error
+
+
+def to_yaml(config: BaseModel) -> str:
+    """Settings as YAML with every default written out. Reading it back gives an equal model."""
+    return yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
+
+
+def config_hash(config: BaseModel) -> str:
+    """SHA-256 of the settings, defaults included, as JSON with sorted keys.
+
+    Comments and key order don't change it, and neither does 10 or 10.0. A new setting
+    does, even at its default, because the file then means something more.
+    """
+    text = json.dumps(
+        config.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _describe(error: ValidationError, values: object) -> str:
+    return "\n".join(
+        f"  {_place(detail['loc'], values, detail['type']) or 'settings'}: {_reason(detail)}"
+        for detail in error.errors(include_url=False)
+    )
+
+
+def _place(loc: tuple[int | str, ...], values: object, kind: str) -> str:
+    """Where in the file an error is.
+
+    Pydantic adds the chosen variant to the path (``strategy.tsmom.lookback``). That
+    isn't in the file, so parts that aren't there are left out, except a missing key.
+    """
+    parts = []
+    for i, part in enumerate(loc):
+        in_a_dict = isinstance(values, dict) and part in values
+        in_a_list = isinstance(values, list | tuple) and part in range(len(values))
+        if in_a_dict or in_a_list:
+            values = cast(Any, values)[part]
+            parts.append(str(part))
+        elif kind == "missing" and i == len(loc) - 1:
+            parts.append(str(part))
+    return ".".join(parts)
+
+
+def _reason(detail: Any) -> str:
+    if detail["type"] == "extra_forbidden":
+        known = sorted(
+            {name for model in _Settings.__subclasses__() for name in model.model_fields}
+        )
+        close = get_close_matches(str(detail["loc"][-1]), known, n=1)
+        return "unknown key" + (f", did you mean {close[0]!r}?" if close else "")
+    return str(detail["msg"]).removeprefix("Value error, ")
