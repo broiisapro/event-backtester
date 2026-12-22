@@ -82,8 +82,8 @@ class SignalEvent(Event, frozen=True, kw_only=True):
     """What a strategy would like to hold.
 
     ``target_weight`` is the position's value as a share of equity: 0.5 is half of
-    equity held long, -0.5 is the same amount held short. It's a record of intent
-    and moves nothing by itself; only orders do.
+    equity held long, -0.5 is the same amount held short. It moves nothing, only orders
+    do, and it leaves no trace: the engine takes it off the queue and drops it.
     """
 
     symbol: str

@@ -44,6 +44,7 @@ class Moment:
             account,
             next_order_id=lambda: next(ids),
             send=self.sent.append,
+            cancel=lambda order_id: order_id == 1,
         )
 
 
@@ -94,7 +95,9 @@ def test_a_handler_that_hands_out_its_own_table_is_still_safe() -> None:
     first = handler.next_event()
     assert first is not None
     account = LedgerSnapshot(ts=None, cash=Decimal(1), equity=Decimal(1), positions={})
-    ctx = make_context(first.ts, handler, account, next_order_id=lambda: 1, send=lambda _: None)
+    ctx = make_context(
+        first.ts, handler, account, next_order_id=lambda: 1, send=lambda _: None, cancel=bool
+    )
     ctx.history("A", ["close"], 2)[0, "close"] = -1.0
     assert Careless.table["close"].to_list() == [1.0, 2.0]
 
@@ -120,6 +123,7 @@ def test_only_assets_that_have_had_a_bar_are_there(moment: Moment) -> None:
 def test_the_context_has_what_the_interface_lists_and_nothing_else(moment: Moment) -> None:
     public = {name for name in dir(moment.ctx) if not name.startswith("_")}
     assert public == {
+        "cancel_order",
         "equity",
         "history",
         "now",
@@ -156,6 +160,11 @@ def test_orders_are_sent_with_the_time_and_an_id(moment: Moment) -> None:
             limit_price=99.0,
         ),
     ]
+
+
+def test_cancelling_says_whether_there_was_something_to_cancel(moment: Moment) -> None:
+    assert moment.ctx.cancel_order(1)
+    assert not moment.ctx.cancel_order(2)
 
 
 @pytest.mark.parametrize("qty", [0.0, -1.0, 1e-9, math.nan, math.inf])
