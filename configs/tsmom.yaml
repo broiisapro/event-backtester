@@ -1,0 +1,26 @@
+# Time-series momentum on four coins, daily: the return over a year, leaving out the
+# last month, decides between long and short.
+#
+# An example of a single run, not the study. Its prices are downloaded first.
+seed: 0
+initial_cash: 1000000
+bars_per_year: 365
+
+data:
+  kind: files
+  source: coinbase
+  granularity: 1d
+  symbols: [BTC-USD, ETH-USD, LTC-USD, BCH-USD]
+
+costs:
+  fee_bps: 10            # per side
+
+strategy:
+  name: tsmom
+  lookback: 335          # days
+  skip: 30
+  target_vol: 0.20       # a year
+  vol_window: 60
+  max_gross: 1.0
+  rebalance_every: 7
+  allow_short: true
