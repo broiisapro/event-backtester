@@ -4,13 +4,20 @@ Exit codes: 0 fine, 1 failed, 2 wrong usage. Other modules add their own command
 one that isn't there yet is left out.
 """
 
+import datetime as dt
+import sys
 from importlib import import_module
+from pathlib import Path
 from types import ModuleType
 from typing import Annotated
 
 import typer
 
 from evbt import __version__
+from evbt.config import ConfigError, RunConfig, load_config
+from evbt.data.store import StoreError
+from evbt.runs import read_manifest, run_to_folder
+from evbt.synth import day_start
 
 _REGISTERING_MODULES = (
     "evbt.eval.commands",
@@ -44,10 +51,66 @@ def _main(
     """Run and judge backtests."""
 
 
+def _midnight(day: dt.datetime | None) -> int | None:
+    return None if day is None else day_start(day.date())
+
+
+def _run(
+    settings: Annotated[
+        Path,
+        typer.Argument(
+            exists=True, dir_okay=False, help="A run's YAML file, or the manifest.json of a run."
+        ),
+    ],
+    out: Annotated[Path, typer.Option(help="Folder for the tables and the manifest.")],
+    data: Annotated[
+        Path | None, typer.Option(help="Folder with the price files, if the settings use any.")
+    ] = None,
+    start: Annotated[
+        dt.datetime | None, typer.Option(formats=["%Y-%m-%d"], help="First day to trade, UTC.")
+    ] = None,
+    end: Annotated[
+        dt.datetime | None,
+        typer.Option(formats=["%Y-%m-%d"], help="The day after the last one, UTC."),
+    ] = None,
+) -> None:
+    """Run one backtest and write its tables and manifest.
+
+    Given the manifest of an earlier run, it repeats that run, and stops if the prices
+    have changed since.
+    """
+    # A strategy of your own is looked up from the folder you're in, after everything else.
+    sys.path.append(str(Path.cwd()))
+    first, last, expected = _midnight(start), _midnight(end), None
+    try:
+        if settings.suffix == ".json":
+            if start or end:
+                raise typer.BadParameter("a repeated run already has its --start and --end")
+            earlier = read_manifest(settings)
+            config, first, last = earlier.config, earlier.start, earlier.end
+            expected = earlier.data_manifest_hash
+        else:
+            config = load_config(settings, RunConfig)
+        result = run_to_folder(
+            config, out, data=data, start=first, end=last, expected_data_hash=expected
+        )
+    except ConfigError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(2) from error
+    except StoreError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(
+        f"{result.equity.height} moments, {result.trades.height} fills, "
+        f"{len(result.open_orders)} orders still open at the end. Written to {out}"
+    )
+
+
 def build_app() -> typer.Typer:
     """The command with everything that's installed."""
     app = typer.Typer(no_args_is_help=True, add_completion=False)
     app.callback()(_main)
+    app.command("run")(_run)
     if data := _load("evbt.data.commands"):
         app.add_typer(data.app, name="data")
     for name in _REGISTERING_MODULES:
