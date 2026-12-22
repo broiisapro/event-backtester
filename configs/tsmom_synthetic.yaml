@@ -1,0 +1,29 @@
+# Time-series momentum on ten made-up assets over ten years. Needs no download:
+# the prices come from the seed. They say nothing about real markets.
+seed: 7
+initial_cash: 1000000
+bars_per_year: 365
+
+data:
+  kind: synth
+  symbols: [SYN-A, SYN-B, SYN-C, SYN-D, SYN-E, SYN-F, SYN-G, SYN-H, SYN-I, SYN-J]
+  start: 2015-01-01
+  days: 3650
+  late_start_days: {SYN-H: 400, SYN-I: 900, SYN-J: 1500}
+  missing_share: 0.002
+  trend: 0.3
+
+costs:
+  half_spread_bps: 2
+  slippage: {kind: range, k: 0.02}
+  fee_bps: 8
+  max_participation: 0.05
+
+strategy:
+  name: tsmom
+  lookback: 90
+  skip: 7
+  target_vol: 0.20
+  vol_window: 60
+  max_gross: 1.0
+  rebalance_every: 7

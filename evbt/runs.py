@@ -1,12 +1,29 @@
-"""Results on disk: one folder per run."""
+"""One run from settings to files: ``evbt run`` without the command line."""
 
+import datetime as dt
+import hashlib
+import json
+import platform
+import re
+import subprocess
+from importlib.metadata import requires, version
 from pathlib import Path
 from typing import NamedTuple
 
 import polars as pl
 
+import evbt
 from evbt import schemas
-from evbt.engine import RunResult
+from evbt.config import ConfigError, FileData, RunConfig, config_hash
+from evbt.data import store
+from evbt.data.handler import BarHandler
+from evbt.engine import RunResult, run_backtest
+from evbt.protocols import DataHandler
+from evbt.schemas import RunManifest
+from evbt.synth import synth_bars
+
+MANIFEST = "manifest.json"
+_SCHEMAS = {"equity": schemas.EQUITY, "trades": schemas.TRADES, "ledger": schemas.LEDGER}
 
 
 class RunTables(NamedTuple):
@@ -15,7 +32,74 @@ class RunTables(NamedTuple):
     ledger: pl.DataFrame
 
 
-_SCHEMAS = {"equity": schemas.EQUITY, "trades": schemas.TRADES, "ledger": schemas.LEDGER}
+class Prices(NamedTuple):
+    """The prices of a config, read once and good for any number of runs."""
+
+    bars: pl.DataFrame
+    data_hash: str | None
+    """``evbt.data.store.data_hash`` of the data folder, or None for made-up prices."""
+
+    def handler(self) -> DataHandler:
+        """A fresh handler, for one run."""
+        return BarHandler(self.bars)
+
+
+def open_prices(config: RunConfig, data: Path | None = None) -> Prices:
+    """Read or make the prices a config asks for. They don't depend on its strategy or costs.
+
+    ``data`` is the folder with the price files and their manifest. Made-up prices don't
+    need one. ``ConfigError`` if it's needed and missing, ``StoreError`` if a file can't
+    be trusted.
+    """
+    wanted = config.data
+    if isinstance(wanted, FileData):
+        if data is None:
+            raise ConfigError("these settings read price files, so a data folder is needed")
+        tables = [
+            store.read_bars(
+                data, source=wanted.source, granularity=wanted.granularity, symbol=symbol
+            )
+            for symbol in wanted.symbols
+        ]
+        return Prices(pl.concat(tables), store.data_hash(data))
+    bars = synth_bars(
+        wanted.symbols,
+        wanted.start,
+        wanted.days,
+        config.seed,
+        late_start_days=wanted.late_start_days,
+        missing_share=wanted.missing_share,
+        trend=wanted.trend,
+    )
+    return Prices(bars, None)
+
+
+def run_to_folder(
+    config: RunConfig,
+    folder: Path,
+    *,
+    data: Path | None = None,
+    start: int | None = None,
+    end: int | None = None,
+    expected_data_hash: str | None = None,
+) -> RunResult:
+    """Run, then write the three tables and ``manifest.json``.
+
+    The bounds are those of ``run_backtest``. Nothing is written if the run fails, and
+    the manifest comes last, so a folder with a manifest has all its tables. With
+    ``expected_data_hash``, other data than that raises ``StoreError``.
+    """
+    prices = open_prices(config, data)
+    if expected_data_hash is not None and prices.data_hash != expected_data_hash:
+        raise store.StoreError(
+            f"the prices have changed: their hash is {prices.data_hash}, not {expected_data_hash}"
+        )
+    result = run_backtest(config, prices.handler(), start=start, end=end)
+    (folder / MANIFEST).unlink(missing_ok=True)
+    write_tables(result, folder)
+    manifest = describe_run(config, prices.data_hash, start=start, end=end)
+    (folder / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return result
 
 
 def write_tables(result: RunResult, folder: Path) -> None:
@@ -38,3 +122,65 @@ def read_tables(folder: Path) -> RunTables:
     for name, table in tables.items():
         schemas.check_table(table, _SCHEMAS[name])
     return RunTables(**tables)
+
+
+def read_manifest(path: Path) -> RunManifest:
+    """Read a run's ``manifest.json``. ``ConfigError`` if it can't be used."""
+    try:
+        return RunManifest.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ConfigError(f"{path}: {error}") from error
+
+
+def source_commit(package: Path = Path(evbt.__file__).parent) -> str | None:
+    """The git commit this package's code is at, with ``-dirty`` if tracked files differ.
+
+    None if the package isn't under version control itself: installed inside another
+    project, for example, that project's commit would say nothing.
+    """
+
+    def git(*arguments: str) -> str | None:
+        try:
+            done = subprocess.run(
+                ["git", *arguments], cwd=package, capture_output=True, text=True, check=False
+            )
+        except OSError:
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    if git("ls-files", "--error-unmatch", "__init__.py") is None:
+        return None
+    commit = git("rev-parse", "HEAD")
+    return f"{commit}-dirty" if commit and git("status", "--porcelain", "-uno") else commit
+
+
+def package_versions() -> dict[str, str]:
+    """The installed version of this package and of everything it depends on directly."""
+    names = {re.split(r"[^\w.-]", line, maxsplit=1)[0] for line in requires("evbt") or []}
+    return {name: version(name) for name in sorted(names | {"evbt"})}
+
+
+def describe_run(
+    config: RunConfig, data_hash: str | None, *, start: int | None = None, end: int | None = None
+) -> RunManifest:
+    """The manifest of a run made now, with this code.
+
+    ``run_id`` comes from the settings, the data, the bounds and the commit, so the same
+    run has the same id everywhere.
+    """
+    commit = source_commit()
+    settings_hash = config_hash(config)
+    identity = json.dumps([settings_hash, data_hash, start, end, commit])
+    return RunManifest(
+        run_id=hashlib.sha256(identity.encode()).hexdigest()[:16],
+        created_at=dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        git_commit=commit,
+        config_hash=settings_hash,
+        config=config,
+        start=start,
+        end=end,
+        data_manifest_hash=data_hash,
+        seed=config.seed,
+        python_version=platform.python_version(),
+        package_versions=package_versions(),
+    )
