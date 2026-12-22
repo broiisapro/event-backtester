@@ -9,6 +9,7 @@ import hashlib
 import itertools
 import json
 from collections.abc import Hashable, Iterable, Mapping
+from decimal import Decimal
 from difflib import get_close_matches
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, cast
@@ -261,6 +262,92 @@ class WalkForwardConfig(_Settings):
         except ValidationError as error:
             raise ValueError(f"grid setting {dict(setting)}: {_describe(error, values)}") from None
         return self.run.model_copy(update={"strategy": strategy})
+
+
+def _plain(step: Decimal) -> Decimal:
+    """The same number written one way only, so 1 and 1.0 give the same hash."""
+    return Decimal(f"{step.normalize():f}")
+
+
+Step = Annotated[Decimal, Field(gt=0), AfterValidator(_plain)]
+
+
+class SynthBookData(_Settings):
+    """A made-up order book from the run's seed. See ``evbt.synth.synth_book``."""
+
+    kind: Literal["synth_book"]
+    symbol: str = Field(min_length=1)
+    date: dt.date
+    """The stream begins at midnight UTC on this day."""
+    seconds: int = Field(gt=0)
+    messages_per_second: float = Field(default=20.0, gt=0)
+    tick_size: Step = Decimal("0.01")
+    lot_size: Step = Decimal("0.00000001")
+
+
+class TardisData(_Settings):
+    """A recorded order book, from files fetched before the run."""
+
+    kind: Literal["tardis"]
+    exchange: Literal["coinbase"] = "coinbase"
+    symbol: str = Field(min_length=1)
+    date: dt.date
+    start_hour: int = Field(default=0, ge=0, le=23)
+    """First hour used, UTC."""
+    hours: int = Field(default=1, ge=1, le=24)
+    tick_size: Step = Decimal("0.01")
+    lot_size: Step = Decimal("0.00000001")
+
+    @model_validator(mode="after")
+    def _inside_one_day(self) -> Self:
+        if self.start_hour + self.hours > 24:
+            raise ValueError("start_hour and hours go past the end of the day")
+        return self
+
+
+class NaiveFills(_Settings):
+    """A limit order fills with the first trade at its price, as if nobody were ahead."""
+
+    kind: Literal["naive"]
+
+
+class QueueFills(_Settings):
+    """A limit order joins the back of the queue and fills once all ahead of it is gone."""
+
+    kind: Literal["queue"]
+    cancels_ahead: Literal["proportional"] | Annotated[float, Field(ge=0, le=1)] = "proportional"
+    """How much of what others cancel at our price was ahead of us. 0: none of it, the
+    most careful choice. 1: all of it. ``proportional``: the share of the queue that is
+    ahead of us at that moment. The data doesn't say which is true."""
+
+
+class L2ExecutionConfig(_Settings):
+    """How orders reach an order book, how they fill, and what that costs."""
+
+    fills: Annotated[NaiveFills | QueueFills, Field(discriminator="kind")] = QueueFills(
+        kind="queue"
+    )
+    delay_us: int = Field(default=0, ge=0)
+    """Microseconds until an order or a cancellation gets to the exchange."""
+    maker_fee_bps: Bps = 0.0
+    """For an order that waited in the book. Share of the traded amount."""
+    taker_fee_bps: Bps = 0.0
+    """For an order that traded on arrival. The spread is in its price already."""
+
+
+class L2RunConfig(_Settings):
+    """One run on an order book. ``mode: book`` tells it apart from a run on bars."""
+
+    mode: Literal["book"]
+    seed: int = Field(default=0, ge=0)
+    initial_cash: float = Field(default=1_000_000.0, gt=0)
+    data: Annotated[SynthBookData | TardisData, Field(discriminator="kind")]
+    execution: L2ExecutionConfig = L2ExecutionConfig()
+    strategy: CustomStrategyConfig
+    step_ms: int = Field(default=1000, gt=0)
+    """Milliseconds between two calls of the strategy's ``on_bar``."""
+    mark_ms: int = Field(default=1000, gt=0)
+    """Milliseconds between two rows of the equity table."""
 
 
 class _Loader(yaml.SafeLoader):
