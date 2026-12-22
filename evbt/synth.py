@@ -1,4 +1,4 @@
-"""Made-up daily prices from a seed, for tests and for trying things out."""
+"""Made-up prices and order books from a seed, for tests and for trying things out."""
 
 import datetime as dt
 from collections.abc import Mapping, Sequence
@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 import polars as pl
 
+from evbt.events import BookChange, BookSide, BookSnapshot, Instrument, L2Event, TradePrint
 from evbt.schemas import BARS
 
 DAY = 86_400_000_000
@@ -110,3 +111,101 @@ def _one_asset(
     kept[:first] = False
     kept[first : first + 1] = True
     return table.filter(pl.Series(kept))
+
+
+_FIRST_LEVELS = 20
+_FEWEST_LEVELS = 5
+_TRADES = 0.15
+_CANCELS = 0.45
+_EXCHANGE_LAG = 5_000
+
+
+def synth_book(
+    instrument: Instrument,
+    start_ts: int,
+    seconds: int,
+    seed: int,
+    *,
+    messages_per_second: float = 20.0,
+) -> list[L2Event]:
+    """Order-book events of one asset for some seconds, in the order they arrive.
+
+    It begins with a snapshot at ``start_ts``. After that, orders come in, are cancelled
+    and trade at random times. A trade always takes from the best price, and the change
+    of the book follows it with the same ``ts``. The book is never crossed and neither
+    side runs empty. Prices wander with the trades and have no trend.
+
+    The events depend on the seed, the name and the rate only, so a longer stream starts
+    with the shorter one.
+    """
+    rng = np.random.default_rng([seed, 2, *instrument.symbol.encode()])
+    middle = int(rng.integers(50_000, 5_000_000))
+    typical = max(instrument.lots(0.5), 10)
+
+    def lots() -> int:
+        return max(1, int(typical * rng.lognormal(0.0, 1.0)))
+
+    book: dict[BookSide, dict[int, int]] = {
+        "bid": {middle - 1 - i: lots() for i in range(_FIRST_LEVELS)},
+        "ask": {middle + 1 + i: lots() for i in range(_FIRST_LEVELS)},
+    }
+    events: list[L2Event] = [
+        BookSnapshot(
+            ts=start_ts,
+            exchange_ts=start_ts - _EXCHANGE_LAG,
+            symbol=instrument.symbol,
+            bids=tuple(book["bid"].items()),
+            asks=tuple(book["ask"].items()),
+        )
+    ]
+
+    def change(ts: int, side: BookSide, price: int, size: int) -> None:
+        if size:
+            book[side][price] = size
+        else:
+            del book[side][price]
+        events.append(
+            BookChange(
+                ts=ts,
+                exchange_ts=ts - _EXCHANGE_LAG,
+                symbol=instrument.symbol,
+                side=side,
+                price_ticks=price,
+                size_lots=size,
+            )
+        )
+
+    ts, end = start_ts, start_ts + seconds * 1_000_000
+    while True:
+        ts += 1 + int(rng.exponential(1_000_000 / messages_per_second))
+        if ts >= end:
+            return events
+        side: BookSide = "bid" if rng.random() < 0.5 else "ask"
+        levels = book[side]
+        outwards = -1 if side == "bid" else 1
+        bid, ask = max(book["bid"]), min(book["ask"])
+        best = bid if side == "bid" else ask
+        kind = rng.random()
+        if kind < _TRADES and len(levels) > _FEWEST_LEVELS:
+            size = min(lots(), levels[best])
+            events.append(
+                TradePrint(
+                    ts=ts,
+                    exchange_ts=ts - _EXCHANGE_LAG,
+                    symbol=instrument.symbol,
+                    taker_side="sell" if side == "bid" else "buy",
+                    price_ticks=best,
+                    size_lots=size,
+                )
+            )
+            change(ts, side, best, levels[best] - size)
+        elif kind < _TRADES + _CANCELS and len(levels) > _FEWEST_LEVELS:
+            prices = sorted(levels, reverse=side == "bid")
+            price = prices[int(rng.integers(len(prices)))]
+            change(ts, side, price, int(levels[price] * rng.random()) if rng.random() < 0.5 else 0)
+        elif ask - bid > 1 and rng.random() < 0.5:
+            inside = int(rng.integers(1, min(ask - bid, 4)))
+            change(ts, side, best - outwards * inside, lots())
+        else:
+            price = max(1, best + outwards * int(rng.geometric(0.15) - 1))
+            change(ts, side, price, levels.get(price, 0) + lots())
