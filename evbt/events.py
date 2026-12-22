@@ -21,8 +21,12 @@ def round_qty(qty: float) -> float:
 
     Every size in a run goes through this, so the 12 places of the output tables
     hold it exactly. The result can be 0.0, which is too small to order or fill.
+    ``ValueError`` for nan and infinity.
     """
-    return float(Decimal(repr(qty)).quantize(QTY_STEP, rounding=ROUND_DOWN))
+    if not math.isfinite(qty):
+        raise ValueError(f"qty must be a finite number, got {qty}")
+    # float() first: the repr of a numpy number is "np.float64(1.5)".
+    return float(Decimal(repr(float(qty))).quantize(QTY_STEP, rounding=ROUND_DOWN))
 
 
 def _check_qty(qty: float) -> None:

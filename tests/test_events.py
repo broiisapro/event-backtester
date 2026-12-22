@@ -3,6 +3,7 @@
 import math
 from typing import Any
 
+import numpy as np
 import pytest
 
 from evbt.events import (
@@ -137,3 +138,15 @@ def test_a_signal_can_be_short() -> None:
 )
 def test_sizes_are_rounded_down_to_eight_places(qty: float, rounded: float) -> None:
     assert round_qty(qty) == rounded
+
+
+def test_sizes_worked_out_with_numpy_are_rounded_too() -> None:
+    rounded = round_qty(np.float64(1.999999999))
+    assert rounded == 1.99999999
+    assert type(rounded) is float
+
+
+@pytest.mark.parametrize("qty", [math.nan, math.inf])
+def test_a_size_that_is_not_a_number_cannot_be_rounded(qty: float) -> None:
+    with pytest.raises(ValueError, match="qty"):
+        round_qty(qty)

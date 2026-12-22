@@ -1,0 +1,78 @@
+# Architecture
+
+`evbt` replays prices one moment at a time. A strategy sees only what was known at that moment, a broker fills its orders on later prices and charges for it, and a ledger accounts for every cent. This page says what the parts are and in which order things happen.
+
+## The parts
+
+| Part | What it does |
+|---|---|
+| `evbt/events.py` | The event types: `MarketEvent`, `TimerEvent`, `SignalEvent`, `OrderEvent`, `FillEvent`, and the `Bar` inside a market event |
+| `evbt/clock.py` | `EventQueue`: events by time, then in the order they were pushed |
+| `evbt/protocols.py` | What the parts promise each other: `DataHandler`, `Broker`, `Ledger`, `Context`, `Strategy` |
+| `evbt/schemas.py` | The columns of the price files and the output tables, and `RunManifest` |
+| `evbt/config.py` | Settings: `RunConfig` for a run, `WalkForwardConfig` for a study |
+| `evbt/strategy/base.py` | `BaseStrategy` to build on, and the `MomentContext` a strategy works through |
+| `evbt/synth.py` | `synth_bars`: made-up prices from a seed |
+| `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult` |
+| `evbt/runs.py` | `write_tables` and `read_tables`: results on disk |
+| `evbt/cli.py` | The `evbt` command |
+
+```mermaid
+flowchart LR
+    prices[(Price files)] --> handler[DataHandler]
+    handler -- MarketEvent --> engine[run_backtest]
+    engine -- MarketEvent --> broker[Broker]
+    broker -- FillEvent --> ledger[Ledger]
+    engine -- moment --> strategy[Strategy]
+    strategy -- asks --> context[Context]
+    context -- history --> handler
+    context -- positions --> ledger
+    context -- OrderEvent --> broker
+    ledger --> tables[(equity, trades, ledger)]
+```
+
+The strategy holds a `Context` and nothing else. The context answers questions about the past and the account, and takes orders.
+
+## Time
+
+Every timestamp is a whole number of microseconds since 1970, UTC. No result depends on the computer's clock.
+
+A bar covers the time from `ts_open` to `ts_close` and becomes known at `ts_close`, all at once. So "now" is always the close of the bars that have just finished. `history` refuses any later time with a `LookaheadError`.
+
+## The order of steps at one moment
+
+A moment is every bar with the same `ts_close`. Its bars are taken in the order of their symbols:
+
+1. `Broker.on_market_event` gets each bar and fills orders that were sent **before** this moment: at the bar's open, or for limit orders against its range.
+2. `Ledger.apply_fill` books each fill.
+3. After the last bar, `Ledger.mark` values the account at the closes. An asset without a bar at this moment keeps its last close.
+4. `Strategy.on_fill` is called for each fill, then `Strategy.on_bar` **once**, however many bars there were.
+5. New orders go to the broker with `Broker.submit`.
+
+The strategy runs once per moment, after every bar has been booked. If it ran once per asset, the first asset's decision would depend on how the names are sorted.
+
+## When an order fills
+
+An order can fill from the symbol's **next** bar at the earliest, and later if the costs have a delay (`delay_bars` in `CostConfig`). It can never fill on the bar whose close led to it.
+
+Example: a strategy sends a market order to buy when Monday's bar closes at 100. Tuesday opens at 103. Half the spread plus slippage is 10 basis points.
+
+| Field of the `FillEvent` | Value |
+|---|---|
+| `order_ts` | Monday's close |
+| `exec_ts` | Tuesday's open, when it traded |
+| `ts` | Tuesday's close, when the engine learned of it |
+| `ref_price` | 103, the open |
+| `price` | 103 × 1.001 = 103.103 |
+
+The jump from 100 to 103 is the strategy's to bear. A backtest that fills at 100 has traded at a price that was gone.
+
+## Why events, and why one event per bar
+
+Working a strategy out on whole tables of prices is much faster. But one column shifted the wrong way lets it see the future, and delays, partial fills and order books don't fit.
+
+A bar could also be two events, one at its open and one at its close. Then a strategy could act between them, and daily prices don't say what was known in between. With one event the broker looks back at the bar's open. That's safe, because the order was sent before the bar began.
+
+## What a run leaves behind
+
+Three tables, described column by column in `evbt/schemas.py`: `equity.parquet` with one row per moment, `trades.parquet` with one row per fill, and `ledger.parquet` with every change to the account. Amounts, prices and sizes are exact decimals. The same settings, prices and seed give the same tables, byte for byte.
