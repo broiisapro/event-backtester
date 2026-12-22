@@ -76,6 +76,27 @@ At Wednesday's close:
 
 `tests/test_broker_ledger.py` runs this example and checks its numbers against this page.
 
+## A short trade from a real run
+
+`uv run evbt run configs/tsmom_synthetic.yaml --out runs/synth` trades ten made-up assets for ten years. This is one of its short trades, worked out again from the prices. The costs in that file are a half-spread of 2 bps, slippage of 0.02 × range, and a fee of 8 bps.
+
+In July 2015 the strategy holds 7.45216777 units of SYN-G and turns short. A week later it turns long again. Both orders were sent at the close of the day before.
+
+| | 17 July | 24 July |
+|---|---|---|
+| Open | 3466.2728 | 3413.0498 |
+| High | 3516.9379 | 3527.1015 |
+| Low | 3426.5079 | 3346.0685 |
+| Order | Sell 15.68607842 | Buy 18.49989383 |
+| Price | 3466.2728 - 0.0002 × 3466.2728 - 0.02 × 90.4300 = 3463.7709 | 3413.0498 + 0.0002 × 3413.0498 + 0.02 × 181.0330 = 3417.3531 |
+| Fee | 0.0008 × 15.68607842 × 3463.7709 = 43.47 | 0.0008 × 18.49989383 × 3417.3531 = 50.58 |
+
+The sale first closes the 7.45216777 units held, so 15.68607842 - 7.45216777 = 8.23391065 are sold short. The purchase buys those back, and the rest of it is a new long position.
+
+The gain on the short part is 8.23391065 × (3463.7709 - 3417.3531) = **382.20** USD before fees. It's positive because the units were sold for more than it cost to buy them back.
+
+`tests/test_ledger_worked_example.py` repeats the run and this arithmetic, and compares both with the saved tables to 1e-9.
+
 ## Using it from Python
 
 ```python
@@ -93,7 +114,7 @@ ledger = CashLedger(initial_cash=100_000)
 
 - **Borrowing costs.** Shorting is free, and always possible. In reality someone lends the asset and charges for it.
 - **Funding and interest.** Cash earns nothing, and negative cash costs nothing.
-- **Margin.** Nothing stops an account from borrowing without limit or going below zero. The strategy has to size its positions.
+- **Margin.** Nothing limits how much an account borrows, and nobody steps in while it's losing. Only once equity is zero or less at the end of a moment does the engine close everything and stop trading, and by then it can be below zero. [Architecture](architecture.md#when-the-money-is-gone) has the rule.
 - **Your own effect on the price.** A large order pays the same per unit as a small one, and the next bar is the same whether you traded or not. `max_participation` only limits how much trades.
 - **The queue.** A limit order fills as soon as the bar touches its limit. In a real market the orders ahead of it go first, and some touches wouldn't have filled it. So limit orders look better here than they are.
 - **What happened inside a bar.** Highs and lows have no time, so two limit orders on the same bar can both fill even if the price couldn't have reached them in that order.
