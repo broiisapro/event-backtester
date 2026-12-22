@@ -1,0 +1,85 @@
+# The reference study, written before any strategy was run on real prices.
+#
+# It is tagged `preregistered-v1` before its first run and never changes after that.
+# Whatever comes out is published. A second study would get its own file and its own
+# tag, and count the settings of this one as trials.
+#
+# The rule for the verdict, fixed here as well. The strategy survives only if all three
+# hold for the test parts joined together, at 10 basis points per side:
+#   1. the 95 % interval of the Sharpe ratio is above zero by Lo's formula;
+#   2. it is above zero by the block bootstrap;
+#   3. the deflated Sharpe ratio, counting all 12 settings, is above 0.95.
+# If any of them fails, the strategy doesn't survive.
+#
+# Every setting is written out, also where it equals the default.
+
+hypothesis: >-
+  Coins that rose over the past one to twelve months keep rising for a while, and coins
+  that fell keep falling, by enough to earn more than trading costs. Following these
+  trends, long and short, sized to a steady risk, has a Sharpe ratio above zero after
+  costs of 10 basis points per side.
+
+weaknesses:
+  - >-
+    The four coins were picked in December 2026, knowing that they lasted and are still
+    traded. Coins that failed are not in the study. That flatters the result.
+  - >-
+    This is not a blind test. How these coins moved, and that trend following has been
+    reported to work on them, was known when the study was written.
+  - >-
+    The four coins move together, so this is closer to one bet than to four.
+  - >-
+    The test parts cover about eight years. A Sharpe ratio has to come out near 0.7 before
+    its interval clears zero, so a real but smaller effect would not be confirmed.
+  - >-
+    10 basis points per side is what a large account pays. Coinbase Exchange charges 4 to 60
+    basis points for orders that fill at once, according to a search engine's excerpt of its
+    help page on 22 December 2026. The smallest accounts would then pay more than the
+    highest cost in the table.
+  - >-
+    An ordinary spot account can't sell short at all. Borrowing coins or using futures
+    costs extra, and that is not in the numbers.
+  - >-
+    Prices start in January 2016, or later for coins listed later. Settings that look back
+    a year can't trade during their first year, so in the first window they are judged on
+    less.
+
+run:
+  seed: 0                  # for the bootstrap only
+  initial_cash: 100000
+  bars_per_year: 365
+  data:
+    kind: files
+    source: coinbase
+    granularity: 1d
+    symbols: [BCH-USD, BTC-USD, ETH-USD, LTC-USD]
+  costs:
+    half_spread_bps: 0
+    slippage: {kind: fixed, bps: 0}
+    fee_bps: 10            # spread, slippage and fee together, per side
+    fee_fixed: 0
+    delay_bars: 0          # orders fill at the next day's open
+    max_participation: null
+  strategy:
+    name: tsmom
+    lookback: 90           # replaced by each value of the grid
+    skip: 0                # replaced by each value of the grid
+    target_vol: 0.20       # a year
+    vol_window: 60         # days
+    max_gross: 1.0
+    rebalance_every: 7     # days
+    allow_short: true
+
+grid:                      # 12 settings
+  lookback: [30, 90, 180, 365]
+  skip: [0, 7, 30]
+
+windows:
+  train_years: 3
+  test_years: 1
+  step_years: 1
+  start: 2016-01-01
+  end: 2026-12-01          # the day after the last one; positions are closed at its open
+
+cost_levels_bps: [0, 5, 10, 20, 50]
+earlier_trials: 0

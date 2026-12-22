@@ -113,6 +113,23 @@ If any one fails, it **doesn't survive**. The report **can't tell** only if the 
 
 A Sharpe ratio above 2 gets a warning whatever the verdict. After costs, that is more often a mistake in the test than a discovery.
 
+## The reference study
+
+`configs/preregistered.yaml` asks one question: does trend following on four coins earn more than it costs? It was written before any strategy was run on real prices. The commit it is fixed in gets the tag `preregistered-v1` before the first run, and a test fails if the file ever changes.
+
+| | |
+|---|---|
+| Assets | BTC-USD, ETH-USD, LTC-USD and BCH-USD, daily, from January 2016 or the first bar after that |
+| Settings tried | 12: look back 30, 90, 180 or 365 days, and skip the last 0, 7 or 30 |
+| Size | 20 % yearly volatility aimed for, from the last 60 days; long and short; never more than the account holds; traded weekly |
+| Costs | 10 basis points per side, and 0, 5, 20 and 50 for comparison |
+| Windows | 3 years to choose, 1 year to test. Eight test parts, from January 2019 to November 2026 |
+| Verdict | The rule above, counting all 12 settings |
+
+Its known weaknesses are in the file, and the report prints them. The main ones: the coins were picked knowing that they lasted, how they moved was known, and eight years can only confirm a Sharpe ratio of about 0.7 or more.
+
+It is run once, and the result is published whatever it says. If a mistake in the code forces a second run, both are published, with the reason.
+
 ## What a study leaves behind
 
 | File | What is in it |
