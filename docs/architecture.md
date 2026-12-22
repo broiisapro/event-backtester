@@ -69,6 +69,8 @@ Example: a strategy sends a market order to buy when Monday's bar closes at 100.
 
 The jump from 100 to 103 is the strategy's to bear. A backtest that fills at 100 has traded at a price that was gone.
 
+An order still waiting when the run ends isn't filled at a made-up price. It's listed in `open_orders` of the `RunResult`. With `close_out`, a run that has an `end` cancels what is waiting, sells or buys back every position at the next opens, and counts what that costs.
+
 ## Why events, and why one event per bar
 
 Working a strategy out on whole tables of prices is much faster. But one column shifted the wrong way lets it see the future, and delays, partial fills and order books don't fit.

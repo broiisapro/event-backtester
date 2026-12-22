@@ -59,7 +59,7 @@ def fake_run_backtest(
     start: int | None = None,
     end: int | None = None,
 ) -> RunResult:
-    """Stands in for ``evbt.engine.run_backtest``, with the same arguments and bounds.
+    """Stands in for ``evbt.engine.run_backtest``, with the same bounds. It can't close out.
 
     It holds an equal share of every asset, long if its price rose over ``lookback`` bars
     and short if it fell. Of the costs, only ``fee_bps`` counts.

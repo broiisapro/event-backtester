@@ -72,7 +72,12 @@ class NotingBroker(FakeBroker):
         self.log.append(f"day {order.ts // DAY}: order {order.order_id} to {order.side}")
         super().submit(order)
 
+    def cancel(self, order_id: int) -> bool:
+        self.log.append(f"day {self.today}: order {order_id} is cancelled")
+        return super().cancel(order_id)
+
     def on_market_event(self, event: MarketEvent) -> list[FillEvent]:
+        self.today = event.ts // DAY
         self.log.append(f"day {event.ts // DAY}: broker sees {event.bar.symbol}")
         return super().on_market_event(event)
 
@@ -92,11 +97,24 @@ class NotingLedger(FakeLedger):
 
 
 def run(
-    table: pl.DataFrame, days: dict[int, Callable[[Context], Any]], **bounds: int
+    table: pl.DataFrame,
+    days: dict[int, Callable[[Context], Any]],
+    *,
+    start: int | None = None,
+    end: int | None = None,
+    close_out: bool = False,
 ) -> tuple[list[str], NotingLedger, tuple[OpenOrder, ...]]:
     log: list[str] = []
     ledger = NotingLedger(log)
-    left = replay(FakeHandler(table), NotingBroker(log), ledger, Script(days, log), **bounds)
+    left = replay(
+        FakeHandler(table),
+        NotingBroker(log),
+        ledger,
+        Script(days, log),
+        start=start,
+        end=end,
+        close_out=close_out,
+    )
     return log, ledger, left
 
 
@@ -238,6 +256,70 @@ def test_a_used_handler_is_refused() -> None:
         replay(handler, FakeBroker(), FakeLedger(1000), Script({}, []))
 
 
+def test_closing_out_sells_what_is_held_at_the_next_opens() -> None:
+    """A trades again on day 3. B misses that day, so its position goes on day 4."""
+    log, ledger, left = run(
+        TWO_ASSETS,
+        {
+            1: lambda ctx: (ctx.submit_order("A", "buy", 2), ctx.submit_order("B", "sell", 1)),
+            2: lambda ctx: ctx.submit_order("A", "buy", 5),
+        },
+        end=2 * DAY,
+        close_out=True,
+    )
+    after = log.index("day 2: strategy decides") + 1
+    assert log[after:] == [
+        "day 2: order 3 to buy",
+        "day 2: order 3 is cancelled",
+        "day 2: order 4 to sell",
+        "day 2: order 5 to buy",
+        "day 3: broker sees A",
+        "day 3: fill 3 of A @14.0",
+        "day 3: mark {'A': 15.0, 'B': 23.0}",
+        "day 4: broker sees A",
+        "day 4: broker sees B",
+        "day 4: fill 4 of B @26.0",
+        "day 4: mark {'A': 17.0, 'B': 27.0}",
+    ]
+    assert left == ()
+    # 1000 + 2 x (14 - 12) for the long, + (22 - 26) for the short.
+    assert float(ledger.snapshot().equity) == 1000
+    assert ledger.snapshot().positions == {}
+    assert ledger.tables()[0]["ts"].to_list() == [DAY, 2 * DAY, 3 * DAY, 4 * DAY]
+
+
+def test_closing_out_with_nothing_held_cancels_and_reads_no_further() -> None:
+    handler, log = FakeHandler(TWO_ASSETS), list[str]()
+    strategy = Script({2: lambda ctx: ctx.submit_order("A", "buy", 1)}, log)
+    ledger = FakeLedger(1000)
+    left = replay(handler, NotingBroker(log), ledger, strategy, end=2 * DAY, close_out=True)
+    assert log[-1] == "day 2: order 1 is cancelled"
+    assert left == ()
+    assert handler.now == 2 * DAY
+    assert ledger.tables()[0].height == 2
+
+
+def test_a_position_the_bars_run_out_on_is_reported() -> None:
+    _, ledger, left = run(
+        TWO_ASSETS, {3: lambda ctx: ctx.submit_order("A", "buy", 2)}, end=4 * DAY, close_out=True
+    )
+    (closing,) = left
+    assert (closing.order.side, closing.remaining, closing.order.ts) == ("sell", 2.0, 4 * DAY)
+    assert ledger.snapshot().positions == {"A": 2}
+
+
+def test_closing_out_changes_nothing_without_an_end() -> None:
+    days: dict[int, Callable[[Context], Any]] = {
+        3: lambda ctx: ctx.submit_order("A", "buy", 1),
+        4: lambda ctx: ctx.submit_order("A", "buy", 1),
+    }
+    plain_log, plain, plain_left = run(TWO_ASSETS, days)
+    log, ledger, left = run(TWO_ASSETS, days, close_out=True)
+    assert log == plain_log
+    assert left == plain_left
+    assert ledger.tables()[2].equals(plain.tables()[2])
+
+
 def costly_config() -> RunConfig:
     costs = CostConfig(half_spread_bps=5, fee_bps=10, delay_bars=1, max_participation=0.01)
     return fake_config().model_copy(update={"costs": costs})
@@ -265,3 +347,19 @@ def test_a_run_keeps_to_its_window() -> None:
     assert result.equity["ts"].to_list() == list(range(start + DAY, end + 1, DAY))
     assert result.trades["exec_ts"].min() == start + DAY
     assert_adds_up(result, config.initial_cash)
+
+
+def test_closing_out_a_real_run_counts_its_cost_and_leaves_the_rest_alone() -> None:
+    config = costly_config()
+    first = fake_handler_for(config).peek_ts()
+    assert first is not None
+    end = first + 250 * DAY
+    plain = run_backtest(config, fake_handler_for(config), end=end)
+    closed = run_backtest(config, fake_handler_for(config), end=end, close_out=True)
+    assert closed.equity.filter(pl.col("ts") <= end).equals(plain.equity)
+    after = closed.equity.filter(pl.col("ts") > end)
+    assert after.height >= 2, "a bar of delay, then the fills"
+    assert after["fees"].cast(pl.Float64).sum() > 0
+    assert after["positions_value"][-1] == 0
+    assert closed.open_orders == ()
+    assert_adds_up(closed, config.initial_cash)
