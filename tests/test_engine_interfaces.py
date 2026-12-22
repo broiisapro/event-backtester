@@ -4,11 +4,9 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
 import polars as pl
-import pytest
 
 from evbt import schemas
-from evbt.config import RunConfig, SynthData, TsmomConfig
-from evbt.engine import run_backtest
+from evbt.engine import replay
 from evbt.events import FillEvent, MarketEvent, OrderEvent, OrderKind, Side
 from evbt.protocols import (
     Broker,
@@ -120,12 +118,6 @@ CONTEXT: Context = SmallContext()
 STRATEGY: Strategy = SmallStrategy()
 
 
-def test_run_backtest_is_not_written_yet() -> None:
-    config = RunConfig.model_validate(
-        {
-            "data": SynthData(kind="synth", symbols=("A",), start="2020-01-01", days=10),
-            "strategy": TsmomConfig(name="tsmom", lookback=5),
-        }
-    )
-    with pytest.raises(NotImplementedError):
-        run_backtest(config, HANDLER, start=0, end=1)
+def test_the_smallest_parts_make_a_run() -> None:
+    assert replay(HANDLER, BROKER, LEDGER, STRATEGY) == ()
+    assert CONTEXT.history("A", ["close"], 1).is_empty()
