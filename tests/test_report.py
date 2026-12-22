@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Literal
 
 import polars as pl
 import pytest
@@ -216,10 +217,17 @@ def test_text_from_the_study_file_cannot_become_code(page: str) -> None:
 def test_made_up_prices_are_labelled_before_anything_else(study: SavedStudy, page: str) -> None:
     body = page.split("<main>")[1]
     assert body.index("Made-up prices.") < body.index("<h1>")
-    data = FileData(kind="files", source="coinbase", granularity="1d", symbols=("AAA", "BBB"))
+
+
+@pytest.mark.parametrize(("source", "labelled"), [("coinbase", False), ("synth", True)])
+def test_price_files_are_labelled_if_they_are_made_up(
+    study: SavedStudy, source: Literal["coinbase", "synth"], labelled: bool
+) -> None:
+    data = FileData(kind="files", source=source, granularity="1d", symbols=("AAA", "BBB"))
     run = study.config.run.model_copy(update={"data": data})
-    real = replace(study, config=study.config.model_copy(update={"run": run}))
-    assert "Made-up prices." not in render(real)
+    page = render(replace(study, config=study.config.model_copy(update={"run": run})))
+    assert ("Made-up prices." in page) == labelled
+    assert ("made up" in text_of(page)) == labelled
 
 
 def text_of(page: str) -> str:
