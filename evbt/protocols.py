@@ -187,8 +187,20 @@ class Context(Protocol):
         """
         ...
 
+    def cancel_order(self, order_id: int) -> bool:
+        """Drop what's left of an order this strategy sent. What has filled stays filled.
+
+        True if something was still waiting, also for an order sent in this moment. False
+        for an order that has filled, was cancelled before, or never existed.
+        """
+        ...
+
     def signal(self, symbol: str, target_weight: float) -> None:
-        """Note the share of equity the strategy wants in an asset. This trades nothing."""
+        """Say what share of equity the strategy wants in an asset.
+
+        It trades nothing, and it isn't kept: the engine drops it, and no table has it.
+        A strategy that wants to look back at its signals has to store them itself.
+        """
         ...
 
 

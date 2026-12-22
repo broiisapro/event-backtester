@@ -99,6 +99,9 @@ class SmallContext:
     ) -> int:
         return 1
 
+    def cancel_order(self, order_id: int) -> bool:
+        return False
+
     def signal(self, symbol: str, target_weight: float) -> None:
         pass
 
