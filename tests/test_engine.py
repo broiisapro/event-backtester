@@ -12,6 +12,8 @@ from evbt.clock import ClockError
 from evbt.config import CostConfig, RunConfig, config_hash
 from evbt.engine import OpenOrder, replay, run_backtest
 from evbt.events import FillEvent, MarketEvent, OrderEvent
+from evbt.execution.bar_broker import BarBroker
+from evbt.ledger import CashLedger
 from evbt.protocols import Context
 from evbt.strategy.base import BaseStrategy
 from evbt.synth import DAY
@@ -318,6 +320,124 @@ def test_closing_out_changes_nothing_without_an_end() -> None:
     assert log == plain_log
     assert left == plain_left
     assert ledger.tables()[2].equals(plain.tables()[2])
+
+
+SQUEEZE = bars(
+    [("A", 1, 10, 10), ("A", 2, 10, 10), ("A", 3, 30, 30), ("A", 4, 31, 31), ("A", 5, 5, 5)]
+)
+
+
+def test_at_zero_equity_everything_is_closed_and_the_strategy_is_not_asked_again() -> None:
+    log, ledger, left = run(
+        SQUEEZE,
+        {
+            1: lambda ctx: ctx.submit_order("A", "sell", 100),
+            3: lambda ctx: ctx.submit_order("A", "sell", 100),
+            4: lambda ctx: ctx.submit_order("A", "sell", 100),
+        },
+    )
+    # 1000 of cash, 100 sold at 10, then a close at 30: 2000 - 3000 is below zero.
+    assert log[log.index("day 3: broker sees A") :] == [
+        "day 3: broker sees A",
+        "day 3: mark {'A': 30.0}",
+        "day 3: order 2 to buy",
+        "day 4: broker sees A",
+        "day 4: fill 2 of A @31.0",
+        "day 4: mark {'A': 31.0}",
+        "day 5: broker sees A",
+        "day 5: mark {'A': 5.0}",
+    ]
+    assert ledger.tables()[0]["equity"].cast(pl.Float64).to_list() == [
+        1000,
+        1000,
+        -1000,
+        -1100,
+        -1100,
+    ]
+    assert left == ()
+
+
+def test_at_zero_equity_waiting_orders_are_cancelled() -> None:
+    class Stuck(NotingBroker):
+        """Fills the first order only."""
+
+        def on_market_event(self, event: MarketEvent) -> list[FillEvent]:
+            return super().on_market_event(event) if event.ts != 3 * DAY else []
+
+    log: list[str] = []
+    strategy = Script(
+        {
+            1: lambda ctx: ctx.submit_order("A", "sell", 100),
+            2: lambda ctx: ctx.submit_order("A", "sell", 50),
+        },
+        log,
+    )
+    ledger = FakeLedger(1000)
+    assert replay(FakeHandler(SQUEEZE), Stuck(log), ledger, strategy) == ()
+    assert ledger.tables()[1]["qty"].cast(pl.Float64).to_list() == [100, 100]
+    assert ledger.snapshot().positions == {}
+
+
+def test_a_ruined_run_that_closes_out_does_not_order_twice() -> None:
+    log, ledger, left = run(
+        SQUEEZE,
+        {1: lambda ctx: ctx.submit_order("A", "sell", 100)},
+        end=3 * DAY,
+        close_out=True,
+    )
+    assert [line for line in log if "order" in line] == [
+        "day 1: order 1 to sell",
+        "day 3: order 2 to buy",
+    ]
+    assert ledger.snapshot().positions == {}
+    assert left == ()
+
+
+def test_a_strategy_can_cancel_an_order_that_is_waiting() -> None:
+    answers: list[bool] = []
+
+    def cancel(ctx: Context) -> None:
+        answers.extend([ctx.cancel_order(1), ctx.cancel_order(1), ctx.cancel_order(99)])
+
+    log, ledger, left = run(TWO_ASSETS, {2: lambda ctx: ctx.submit_order("B", "buy", 1), 3: cancel})
+    assert answers == [True, False, False]
+    assert "day 3: order 1 is cancelled" in log
+    assert ledger.tables()[1].is_empty(), "B's next bar is on day 4"
+    assert left == ()
+
+
+def test_a_cancelled_limit_order_never_fills() -> None:
+    def trades(days: dict[int, Callable[[Context], Any]]) -> int:
+        ledger = CashLedger(1000)
+        replay(FakeHandler(TWO_ASSETS), BarBroker(CostConfig()), ledger, Script(days, []))
+        return ledger.tables()[1].height
+
+    def place(ctx: Context) -> None:
+        ctx.submit_order("A", "sell", 1, "limit", 16.5)
+
+    assert trades({1: place}) == 1, "day 4 trades through 16.5"
+    assert trades({1: place, 3: lambda ctx: ctx.cancel_order(1)}) == 0
+
+
+def test_an_order_can_be_cancelled_in_the_moment_it_was_sent() -> None:
+    def change_of_mind(ctx: Context) -> None:
+        assert ctx.cancel_order(ctx.submit_order("A", "buy", 1))
+        ctx.submit_order("A", "buy", 2)
+
+    log, ledger, _ = run(TWO_ASSETS, {1: change_of_mind})
+    assert [line for line in log if "order" in line] == ["day 1: order 2 to buy"]
+    assert ledger.tables()[1]["qty"].cast(pl.Float64).to_list() == [2]
+
+
+def test_a_context_kept_from_an_earlier_moment_cannot_cancel() -> None:
+    kept: list[Context] = []
+
+    def place(ctx: Context) -> None:
+        kept.append(ctx)
+        ctx.submit_order("B", "buy", 1)
+
+    with pytest.raises(ClockError):
+        run(TWO_ASSETS, {2: place, 3: lambda _: kept[0].cancel_order(1)})
 
 
 def costly_config() -> RunConfig:

@@ -145,6 +145,23 @@ def test_an_order_that_fills_slowly_is_not_sent_twice() -> None:
     assert most_held(SlowBroker()) == pytest.approx(most_held(FakeBroker()), rel=0.05)
 
 
+def test_a_ruined_short_is_closed_and_nothing_is_opened_after_it() -> None:
+    falling = [100 * 0.99**i * (1 + 0.001 * (-1) ** i) for i in range(20)]
+    # The price jumps twentyfold, then falls again: the signal keeps saying short.
+    squeezed = [2000 * 0.99**i * (1 + 0.001 * (-1) ** i) for i in range(20)]
+    ledger = FakeLedger(1000)
+    strategy = TimeSeriesMomentum(settings(lookback=5, vol_window=5), bars_per_year=365)
+    replay(FakeHandler(bars({"A": falling + squeezed})), FakeBroker(), ledger, strategy)
+    equity, trades, book = ledger.tables()
+    ruined = equity.filter(pl.col("equity") <= 0)["ts"][0]
+    assert ruined == 21 * DAY
+    assert (book.filter(pl.col("ts") <= ruined)["position"][-1]) < 0
+    after = trades.filter(pl.col("order_ts") >= ruined)
+    assert after["side"].to_list() == ["buy"], "one order, to close"
+    assert ledger.snapshot().positions == {}
+    assert equity.height == 40, "the account is still valued to the end"
+
+
 class Doubler(BaseStrategy):
     def __init__(self, factor: float) -> None:
         self.factor = factor

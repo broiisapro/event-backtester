@@ -84,8 +84,9 @@ Run it from the folder the two files are in: `uv run evbt run breakout.yaml --ou
 | `ctx.positions` | Units held, negative for short. Assets not held are left out |
 | `ctx.universe()` | Assets that have had a bar by now |
 | `ctx.history(symbol, fields, n)` | The last `n` bars, oldest first. Fewer if there aren't that many |
-| `ctx.submit_order(symbol, side, qty)` | An order, which fills on the symbol's next bar at the earliest |
-| `ctx.signal(symbol, target_weight)` | A note of what you wanted. It trades nothing |
+| `ctx.submit_order(symbol, side, qty)` | Sends an order and gives its id. It fills on the symbol's next bar at the earliest |
+| `ctx.cancel_order(order_id)` | Drops what's left of an order. True if something was still waiting |
+| `ctx.signal(symbol, target_weight)` | Says what you wanted to hold. It trades nothing and isn't kept |
 
 Three things that are easy to get wrong:
 
@@ -129,8 +130,8 @@ print(result.equity.tail())
 ## Known limits
 
 - Bars only. There is no order book, and nothing is known about the order of prices within a bar.
-- A strategy can't cancel an order or list the ones it has waiting.
+- A strategy can cancel an order, but not list the ones it has waiting.
 - Everything is in USD, and prices are taken as the source adjusts them.
-- Short positions pay no borrowing cost, and nothing stops equity from going below zero.
+- Short positions pay no borrowing cost, and there is no margin call. Once equity is zero or less, everything is closed and the run stops trading, but by then it can be below zero.
 - An asset whose bars end keeps its last close as its value, and can't be sold any more.
 - The settings, prices and code decide the result. Other versions of the packages could change the last digits, which is why the manifest lists them.

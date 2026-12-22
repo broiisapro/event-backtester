@@ -14,9 +14,18 @@
 | `evbt/strategy/base.py` | `BaseStrategy` to build on, and the `MomentContext` a strategy works through |
 | `evbt/strategy/tsmom.py` | `TimeSeriesMomentum`, the reference strategy |
 | `evbt/risk/vol_target.py` | `vol_target_weights`: position sizes from volatility |
+| `evbt/strategy/build.py` | `build_strategy`: from settings to a strategy |
 | `evbt/synth.py` | `synth_bars`: made-up prices from a seed |
+| `evbt/data/store.py` | Price files, with a manifest that has a checksum for each |
+| `evbt/data/handler.py` | `BarHandler`, the `DataHandler` that can't show the future |
+| `evbt/data/fetch_coinbase.py` | Downloads daily and hourly prices from Coinbase |
+| `evbt/data/commands.py` | The `evbt data` commands |
+| `evbt/execution/bar_broker.py` | `BarBroker`: fills with spread, slippage, fees, delay and a volume limit |
+| `evbt/ledger.py` | `CashLedger`: exact accounts for long and short positions |
+| `evbt/eval/metrics.py` | Return, risk and trading figures, and the Sharpe ratio with its intervals |
+| `evbt/eval/dsr.py` | The deflated Sharpe ratio |
 | `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult`, and `replay`, the loop itself |
-| `evbt/runs.py` | `write_tables` and `read_tables`: results on disk |
+| `evbt/runs.py` | `run_to_folder`: from settings to files, with a `RunManifest` to repeat the run from |
 | `evbt/cli.py` | The `evbt` command |
 
 ```mermaid
@@ -70,6 +79,12 @@ Example: a strategy sends a market order to buy when Monday's bar closes at 100.
 The jump from 100 to 103 is the strategy's to bear. A backtest that fills at 100 has traded at a price that was gone.
 
 An order still waiting when the run ends isn't filled at a made-up price. It's listed in `open_orders` of the `RunResult`. With `close_out`, a run that has an `end` cancels what is waiting, sells or buys back every position at the next opens, and counts what that costs.
+
+## When the money is gone
+
+If equity is zero or less at the end of a moment, the run's trading is over. Waiting orders are cancelled, every position is closed at its next open, and the strategy isn't called again, even if that last trade brings equity back above zero. The account is still valued to the end.
+
+Equity can end up below zero, because a short position can lose more than the account holds and there is no broker here who steps in earlier. Without this rule a strategy that sizes by equity would go on trading, and in the wrong direction: a negative weight times negative equity is a purchase.
 
 ## Why events, and why one event per bar
 

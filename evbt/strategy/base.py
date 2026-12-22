@@ -12,6 +12,7 @@ from evbt.protocols import Context, DataHandler, LedgerSnapshot, LookaheadError
 
 type _History = Callable[[str, Sequence[str], int, int], pl.DataFrame]
 type _Send = Callable[[OrderEvent | SignalEvent], None]
+type _Cancel = Callable[[int], bool]
 
 
 class BaseStrategy(ABC):
@@ -34,6 +35,7 @@ class MomentContext:
     """
 
     __slots__ = (
+        "_cancel",
         "_equity",
         "_history",
         "_next_order_id",
@@ -53,7 +55,9 @@ class MomentContext:
         history: _History,
         next_order_id: Callable[[], int],
         send: _Send,
+        cancel: _Cancel,
     ) -> None:
+        self._cancel = cancel
         self._now = now
         self._equity = equity
         self._positions = MappingProxyType(dict(positions))
@@ -127,8 +131,15 @@ class MomentContext:
         self._send(msgspec.structs.replace(order, order_id=order_id))
         return order_id
 
+    def cancel_order(self, order_id: int) -> bool:
+        """Drop what's left of one of your orders. True if something was still waiting.
+
+        What has already filled stays filled.
+        """
+        return self._cancel(order_id)
+
     def signal(self, symbol: str, target_weight: float) -> None:
-        """Note the share of equity the strategy wants in an asset. This trades nothing."""
+        """Say what share of equity you want in an asset. It trades nothing and isn't kept."""
         self._check_symbol(symbol)
         self._send(SignalEvent(ts=self._now, symbol=symbol, target_weight=float(target_weight)))
 
@@ -144,6 +155,7 @@ def make_context(
     *,
     next_order_id: Callable[[], int],
     send: _Send,
+    cancel: _Cancel,
 ) -> Context:
     """The context for one moment. ``send`` gets every order and signal as an event."""
 
@@ -159,4 +171,5 @@ def make_context(
         history=history,
         next_order_id=next_order_id,
         send=send,
+        cancel=cancel,
     )

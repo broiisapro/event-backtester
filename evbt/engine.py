@@ -7,9 +7,9 @@ from itertools import count
 import msgspec
 import polars as pl
 
-from evbt.clock import EventQueue
+from evbt.clock import ClockError, EventQueue
 from evbt.config import RunConfig, config_hash
-from evbt.events import FillEvent, MarketEvent, OrderEvent
+from evbt.events import FillEvent, MarketEvent, OrderEvent, SignalEvent
 from evbt.execution.bar_broker import BarBroker
 from evbt.ledger import CashLedger
 from evbt.protocols import Broker, DataHandler, Ledger, Strategy
@@ -61,6 +61,11 @@ def run_backtest(
     bars have stopped for good can't be sold, so holding one reads to the last bar.
     With ``end=None`` it changes nothing.
 
+    If equity is zero or less at the end of a moment, the run's trading is over: every
+    waiting order is cancelled, one market order per position goes to the broker to close
+    it, and the strategy isn't called again, whatever equity does later. The account is
+    still valued to the end, so the equity table is as long as ever.
+
     The handler must be fresh: ``ValueError`` if it has already handed out a bar.
     """
     ledger = CashLedger(config.initial_cash)
@@ -105,10 +110,16 @@ def replay(
     loop = _Loop(handler, broker, ledger, start)
     for ts, bars in _moments(handler, end):
         fills = loop.book(ts, bars)
-        if fills is not None:
+        if fills is None or loop.ruined:
+            continue
+        if loop.account.equity <= 0:
+            loop.ruined = True
+            loop.send_closing_orders(ts)
+        else:
             loop.ask(strategy, ts, fills)
     if close_out and end is not None and loop.last_moment is not None:
-        loop.send_closing_orders(loop.last_moment)
+        if not loop.ruined:
+            loop.send_closing_orders(loop.last_moment)
         if loop.waiting:
             for ts, bars in _moments(handler, None):
                 loop.book(ts, bars)
@@ -134,6 +145,11 @@ class _Loop:
         """Orders at the broker by id, each with the units still to fill."""
         self.last_moment: int | None = None
         """The last moment that was booked, or None if there was none."""
+        self.account = ledger.snapshot()
+        """The account after the last moment."""
+        self.ruined = False
+        """Whether equity has been zero or less, which ends all trading."""
+        self._just_sent: set[int] = set()
 
     def book(self, ts: int, bars: list[MarketEvent]) -> list[FillEvent] | None:
         """Fill older orders and value the account. None if no bar is in the run yet."""
@@ -155,6 +171,7 @@ class _Loop:
                 self._ledger.apply_fill(event)
                 fills.append(event)
         self._ledger.mark(ts, self._closes)
+        self.account = self._ledger.snapshot()
         self.last_moment = ts
         return fills
 
@@ -165,9 +182,10 @@ class _Loop:
         ctx = make_context(
             ts,
             self._handler,
-            self._ledger.snapshot(),
+            self.account,
             next_order_id=lambda: next(self._order_ids),
-            send=self._queue.push,
+            send=lambda event: self._send(event),
+            cancel=lambda order_id: self._cancel(ts, order_id),
         )
         for fill in fills:
             strategy.on_fill(ctx, fill)
@@ -179,8 +197,8 @@ class _Loop:
         for order_id in sorted(self.waiting):
             self._broker.cancel(order_id)
         self.waiting.clear()
-        for symbol, units in sorted(self._ledger.snapshot().positions.items()):
-            self._queue.push(
+        for symbol, units in sorted(self.account.positions.items()):
+            self._send(
                 OrderEvent(
                     ts=ts,
                     order_id=next(self._order_ids),
@@ -192,10 +210,28 @@ class _Loop:
             )
         self._send_orders()
 
+    def _send(self, event: OrderEvent | SignalEvent) -> None:
+        self._queue.push(event)
+        if isinstance(event, OrderEvent):
+            self._just_sent.add(event.order_id)
+
+    def _cancel(self, ts: int, order_id: int) -> bool:
+        if ts != self._queue.now:
+            raise ClockError(f"a context from {ts} can't cancel orders at {self._queue.now}")
+        if order_id in self._just_sent:
+            self._just_sent.remove(order_id)
+            return True
+        if order_id not in self.waiting:
+            return False
+        del self.waiting[order_id]
+        return self._broker.cancel(order_id)
+
     def _send_orders(self) -> None:
+        """Hand new orders to the broker, except those cancelled since. Signals end here."""
         while len(self._queue):
             event = self._queue.pop()
-            if isinstance(event, OrderEvent):
+            if isinstance(event, OrderEvent) and event.order_id in self._just_sent:
+                self._just_sent.remove(event.order_id)
                 self.waiting[event.order_id] = (event, Decimal(repr(event.qty)))
                 self._broker.submit(event)
 
