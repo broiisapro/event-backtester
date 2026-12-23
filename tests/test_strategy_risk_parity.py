@@ -14,6 +14,7 @@ from evbt.config import (
     CostConfig,
     RiskParityConfig,
     RunConfig,
+    WalkForwardConfig,
     load_config,
     parse_config,
 )
@@ -166,7 +167,7 @@ def test_the_account_reaches_the_target_when_volatility_is_steady() -> None:
     assert returns.std(ddof=1) * math.sqrt(365) == pytest.approx(0.1, rel=0.05)
 
 
-EXAMPLE = ROOT / "configs/portfolio_rp.yaml"
+EXAMPLE = ROOT / "configs/portfolio_synthetic.yaml"
 
 
 def test_the_example_config_runs_and_is_long_only() -> None:
@@ -184,3 +185,16 @@ def test_the_window_has_to_be_longer_than_the_list_of_assets() -> None:
     assert "vol_window: 60" in text
     with pytest.raises(ConfigError, match=r"vol_window.*more returns than assets"):
         parse_config(text.replace("vol_window: 60", "vol_window: 8"), RunConfig)
+
+
+def test_the_portfolio_study_varies_only_the_window() -> None:
+    study = load_config(ROOT / "configs/portfolio_rp.yaml", WalkForwardConfig)
+    windows = []
+    for setting in study.grid.settings():
+        strategy = study.run_for(setting).strategy
+        assert isinstance(strategy, RiskParityConfig)
+        windows.append(strategy.vol_window)
+    assert windows == [30, 60, 120]
+    registered = load_config(ROOT / "configs/preregistered.yaml", WalkForwardConfig)
+    assert study.windows == registered.windows
+    assert study.earlier_trials == len(registered.grid.settings())

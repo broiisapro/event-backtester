@@ -117,7 +117,7 @@ and if the weights add up to more than `max_gross`, all are scaled down by the s
 `RiskParity` holds every asset, long only, each for the same share of the portfolio's risk:
 
 ```sh
-uv run evbt run configs/portfolio_rp.yaml --out runs/rp
+uv run evbt run configs/portfolio_synthetic.yaml --out runs/rp
 ```
 
 An asset's share of the risk is its weight times its covariance with the portfolio, divided by the portfolio's variance. A calm asset gets a larger weight than a wild one, and assets that move together get less than one that goes its own way. The covariances come from the last `vol_window` returns. The whole portfolio is then scaled so that its volatility is `target_vol`, unless `max_gross` stops it first.

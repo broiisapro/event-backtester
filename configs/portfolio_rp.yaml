@@ -1,27 +1,67 @@
-# Risk parity on ten made-up assets over ten years: long only, each asset with the same
-# share of the risk, and the portfolio as a whole aimed at a volatility of 8 % a year.
-# Needs no download: the prices come from the seed. They say nothing about real markets.
-seed: 7
-initial_cash: 1000000
-bars_per_year: 365
+# The portfolio study: an equal share of the risk in each of the four coins, long only.
+#
+# It is not fixed in advance the way the reference study was. It came after it, uses the
+# same prices, and was written knowing that result. Its settings were written down before
+# it was run, it is run once, and whatever comes out is published. The deflated Sharpe
+# ratio counts the 12 settings of the reference study as well as its own.
+#
+# The rule for the verdict is the one in preregistered.yaml.
+#
+# Prices: Coin Metrics community data, CC BY-NC 4.0. There is one price a day and no
+# volume. An order decided at one midnight trades at the price of the next.
 
-data:
-  kind: synth
-  symbols: [SYN-A, SYN-B, SYN-C, SYN-D, SYN-E, SYN-F, SYN-G, SYN-H, SYN-I, SYN-J]
-  start: 2015-01-01
-  days: 3650
-  late_start_days: {SYN-H: 400, SYN-I: 900, SYN-J: 1500}
-  missing_share: 0.002
+hypothesis: >-
+  Holding the four coins with an equal share of the risk in each, and less of all of them
+  when they move more, has a Sharpe ratio above zero after costs of 10 basis points per
+  side.
 
-costs:
-  half_spread_bps: 2
-  slippage: {kind: range, k: 0.02}
-  fee_bps: 8
-  max_participation: 0.05
+weaknesses:
+  - >-
+    This study was not fixed in advance. It uses the prices of the reference study and was
+    written after its result was known.
+  - >-
+    It only ever holds coins and never sells them short, and it was known beforehand that
+    these coins rose over most of these years. A good result says that they rose, not that
+    this way of holding them adds anything.
+  - >-
+    The four coins were picked in December 2026, knowing that they lasted. Coins that
+    failed are not in the study. That flatters the result.
+  - >-
+    The four coins move together, so sharing the risk between them spreads it only a little.
+  - >-
+    There is one price a day, so every trade happens a full day after its decision, and
+    moves within a day are not seen.
+  - >-
+    The prices have no volume, so the study can't say how much money the strategy could
+    hold before its own trades move the price.
 
-strategy:
-  name: risk_parity
-  vol_window: 60
-  target_vol: 0.08
-  max_gross: 1.0
-  rebalance_every: 7
+run:
+  seed: 0                  # for the bootstrap only
+  initial_cash: 100000
+  bars_per_year: 365
+  data:
+    kind: files
+    source: coinmetrics
+    granularity: 1d
+    symbols: [BCH-USD, BTC-USD, ETH-USD, LTC-USD]
+  costs:
+    fee_bps: 10            # spread, slippage and fee together, per side
+  strategy:
+    name: risk_parity
+    vol_window: 60         # replaced by each value of the grid
+    target_vol: 0.10       # a year, for the whole portfolio
+    max_gross: 1.0
+    rebalance_every: 7     # days
+
+grid:                      # 3 settings
+  vol_window: [30, 60, 120]
+
+windows:                   # those of the reference study
+  train_years: 3
+  test_years: 1
+  step_years: 1
+  start: 2016-01-01
+  end: 2026-12-01
+
+cost_levels_bps: [0, 5, 10, 20, 50]
+earlier_trials: 12         # the settings of the reference study
