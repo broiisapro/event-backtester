@@ -38,11 +38,32 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.33.0"]
-build-backend = "hatchling.build"
+requires = ["scikit-build-core>=1.2.1", "pybind11>=3.1.0"]
+build-backend = "scikit_build_core.build"
 
-[tool.hatch.build.targets.wheel]
-packages = ["evbt"]
+[tool.scikit-build]
+minimum-version = "1.2"
+wheel.packages = ["evbt"]
+
+# No C++ compiler? Then the package is installed without its compiled part. With
+# EVBT_REQUIRE_COMPILED=1 a failed build is an error instead.
+[[tool.scikit-build.overrides]]
+if.failed = true
+if.env.EVBT_REQUIRE_COMPILED = false
+wheel.cmake = false
+messages.after-success = """
+{yellow}evbt was installed without its compiled part, because building that failed. \
+Everything else works.{normal}
+"""
+
+# `uv sync` builds again when one of these has changed.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "cpp/**/*" },
+    { env = "EVBT_REQUIRE_COMPILED" },
+]
 
 [tool.ruff]
 line-length = 100
