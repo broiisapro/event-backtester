@@ -117,7 +117,7 @@ def test_the_adjusted_prices_are_kept_as_they_come(
     assert stored(tmp_path).rows() == [
         ("XLK", monday, monday + DAY, 100.0, 110.0, 90.0, 105.0, 2000.0)
     ]
-    assert "XLK: 1 bars, 2021-01-04 to 2021-01-04" in output
+    assert "XLK: 1 bar, 2021-01-04 to 2021-01-04, 1 new" in output
 
 
 def test_every_run_replaces_the_whole_history_in_one_request(
