@@ -19,7 +19,7 @@ What each row means is on the [page on evaluation](../evaluation.md#does-waiting
 - **Filling as if nobody were ahead doubles the share filled**: 72 % of what was sent, against 36 to 37 % when orders wait in a queue.
 - **The fills it adds are the good ones.** With a queue, the price moves further against the trade afterwards, and the fills start closer to the middle.
 - **What cancellations do to the queue hardly matters here.** The three queue columns are close together. On a real order book they need not be.
-- **Nobody earned anything**, with no fees at all. Made-up prices have nothing to predict.
+- **The gain is tiny, and it depends on the fills.** At best it is 45 cents on 211,000 dollars traded, before any fees. Once orders queue, even that is gone.
 
 The strategy leans towards the side of the book with more waiting. The hour has 3,600 seconds, and orders take 50 milliseconds to arrive.
 
