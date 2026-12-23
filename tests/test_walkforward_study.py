@@ -48,6 +48,23 @@ def test_the_published_result_comes_from_this_study() -> None:
     assert study in (results / "index.html").read_text(encoding="utf-8")
 
 
+def test_the_second_study_and_its_result_belong_together() -> None:
+    # Like the first one, it doesn't change after its run.
+    root = STUDY.parent.parent
+    file = root / "configs" / "portfolio_rp.yaml"
+    study = file_hash(file.read_bytes())
+    assert study == "55cdc6b6717142ffd287494a399da784d6f6a97e2ddfb86c5adf97e770bba71d"
+    results = root / "docs" / "results"
+    first, second = (
+        json.loads((folder / "manifest.json").read_text())
+        for folder in (results, results / "portfolio")
+    )
+    assert second["study_sha256"] == study
+    assert second["data_manifest_hash"] == first["data_manifest_hash"], "the same prices"
+    assert study in (results / "portfolio" / "index.html").read_text(encoding="utf-8")
+    assert load_config(file, WalkForwardConfig).earlier_trials == 12
+
+
 def test_the_study_is_the_one_described(config: WalkForwardConfig) -> None:
     settings = config.grid.settings()
     assert len(settings) == 12
