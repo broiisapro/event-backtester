@@ -15,9 +15,11 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Fail, rather than quietly update, when uv.lock doesn't match pyproject.toml.
 env:
+  # Fail, rather than quietly update, when uv.lock doesn't match pyproject.toml.
   UV_LOCKED: "1"
+  # Fail, rather than install without it, when the C++ part doesn't build.
+  EVBT_REQUIRE_COMPILED: "1"
 
 jobs:
   lint:
@@ -44,7 +46,11 @@ jobs:
       - run: uv run mypy evbt tests/support tests/test_engine_interfaces.py tests/test_engine_l2_interfaces.py tests/test_engine_l2.py tests/test_engine_fakes.py
 
   tests:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest] # x86 and ARM
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,13 +58,33 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync
+      - name: The compiled part is there, on the kind of machine we expect
+        run: uv run python -c "import evbt, platform; print(platform.machine(), evbt.compiled_part().cplusplus())" | tee /dev/stderr | grep -E "^${{ runner.os == 'macOS' && 'arm64' || 'x86_64' }} "
+      - run: uv run pytest -q
+
+  # Someone without a C++ compiler can install and use the package, and is told what's missing.
+  no-compiler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EVBT_REQUIRE_COMPILED: "0"
+      CXX: /no/compiler
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # so that this build is never mistaken for a full one
+      - run: uv sync
+      - run: uv run evbt --version 2>&1 | tee /dev/stderr | grep "without its compiled part"
       - run: uv run pytest -q
 
   # The one check that branch protection asks for. It always runs, and passes only
   # if every job above succeeded: a skipped or cancelled job counts as a failure.
   required:
     if: ${{ always() }}
-    needs: [lint, types, tests]
+    needs: [lint, types, tests, no-compiler]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
