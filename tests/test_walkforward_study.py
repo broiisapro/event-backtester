@@ -2,10 +2,15 @@
 
 import datetime as dt
 import json
+import math
+from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 import pytest
+from numpy.typing import NDArray
 
 from evbt.config import WalkForwardConfig, load_config, to_yaml
 from evbt.data.handler import BarHandler
@@ -13,8 +18,9 @@ from evbt.data.store import write_bars
 from evbt.engine import run_backtest
 from evbt.eval.commands import study_to_folder
 from evbt.eval.costs import total_bps
-from evbt.eval.study import file_hash, load_study
+from evbt.eval.study import SavedStudy, StudyManifest, file_hash, judge, load_study
 from evbt.eval.walkforward import make_windows
+from evbt.schemas import EQUITY, TRADES
 from evbt.synth import DAY, day_start, synth_bars
 
 STUDY = Path(__file__).parent.parent / "configs" / "preregistered.yaml"
@@ -128,3 +134,57 @@ def test_the_study_runs_from_price_files(config: WalkForwardConfig, tmp_path: Pa
     assert saved.manifest.data_manifest_hash is not None
     # Up to the last day, and the open of the day after to close what is held.
     assert saved.equity["ts"].max() == day_start(end) + DAY
+
+
+def test_the_results_of_earlier_trials_widen_the_spread() -> None:
+    # The two published studies, from the numbers in their reports. By the count alone the
+    # second one has 0.97, because its own three settings came out nearly alike.
+    root = STUDY.parent.parent
+    yearly = math.sqrt(365)
+    first = [0.78, 0.41, -0.33, 0.10, 0.25, -0.11, -0.05, -0.01, -0.41, 0.28, 0.23, -0.11]
+    config = load_config(root / "configs" / "portfolio_rp.yaml", WalkForwardConfig)
+    returns = _returns(sharpe=0.03447959, skew=0.446223, kurtosis=13.95971, n=2891)
+    values = [100_000.0, *(100_000.0 * np.cumprod(1 + returns))]
+    equity = _money({"ts": range(len(values)), "equity": values}, EQUITY)
+    study = SavedStudy(
+        config=config,
+        manifest=StudyManifest.model_validate_json(
+            (root / "docs" / "results" / "portfolio" / "manifest.json").read_bytes()
+        ),
+        equity=equity,
+        trades=TRADES.to_frame(),
+        windows=pl.DataFrame(),
+        train=pl.DataFrame(),
+        trials=pl.DataFrame({"sharpe_per_bar": [s / yearly for s in (0.71, 0.71, 0.72)]}),
+        costs=pl.DataFrame(),
+    )
+    knowing = config.model_copy(update={"earlier_sharpes": tuple(s / yearly for s in first)})
+    counted, known = (judge(s)[1] for s in (study, replace(study, config=knowing)))
+    assert counted is not None
+    assert known is not None
+    assert (counted.n_trials, known.n_trials) == (15, 15)
+    assert counted.probability == pytest.approx(0.97, abs=0.005)
+    assert known.probability == pytest.approx(0.46, abs=0.005)
+
+
+def _returns(*, sharpe: float, skew: float, kurtosis: float, n: int) -> NDArray[np.float64]:
+    """``n`` returns with these moments: three sizes, mixed in the right shares."""
+    third, fourth = skew, kurtosis
+    # Values -a, 0 and b with mean 0, variance 1, and the third and fourth moment asked for.
+    product = fourth - third**2
+    b = (third + math.sqrt(third**2 + 4 * product)) / 2
+    a = b - third
+    down, up = round(n / (a * (a + b))), round(n / (b * (a + b)))
+    shape = np.concatenate([np.full(down, -a), np.full(up, b), np.zeros(n - down - up)])
+    shape = (shape - shape.mean()) / shape.std(ddof=1)
+    result: NDArray[np.float64] = 0.006 * (shape + sharpe)
+    return result
+
+
+def _money(columns: dict[str, Iterable[float]], schema: pl.Schema) -> pl.DataFrame:
+    """A table of this schema, with zeros wherever nothing is given."""
+    given = pl.DataFrame({name: list(values) for name, values in columns.items()})
+    return given.select(
+        (pl.col(name) if name in columns else pl.lit(0)).cast(kind).alias(name)
+        for name, kind in schema.items()
+    )

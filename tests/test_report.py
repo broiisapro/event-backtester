@@ -351,6 +351,11 @@ def test_trials_of_earlier_studies_only_raise_the_count() -> None:
     assert after.passed == alone.passed
 
 
+def test_trials_with_known_results_need_no_warning() -> None:
+    known = decide(GOOD, CERTAIN, cost=COST, earlier_trials=9, earlier_known=True).checks[2]
+    assert known.text.endswith("Of these, 9 are from earlier studies.")
+
+
 def test_no_capacity_says_why_and_draws_nothing(study: SavedStudy) -> None:
     nothing = Capacity(
         account=None,

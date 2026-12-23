@@ -37,11 +37,17 @@ class Verdict:
 
 
 def decide(
-    metrics: Metrics, deflated: DeflatedSharpe | None, *, cost: str, earlier_trials: int = 0
+    metrics: Metrics,
+    deflated: DeflatedSharpe | None,
+    *,
+    cost: str,
+    earlier_trials: int = 0,
+    earlier_known: bool = False,
 ) -> Verdict:
     """The verdict. ``cost`` says what trading cost, for example ``10 bps per side``.
 
-    ``earlier_trials`` is how many of the trials are from earlier studies.
+    ``earlier_trials`` is how many of the trials are from earlier studies, and
+    ``earlier_known`` whether their Sharpe ratios are part of the spread.
     """
     if metrics.went_broke:
         return Verdict(
@@ -68,7 +74,7 @@ def decide(
                 f"The deflated Sharpe ratio is {_apart(deflated.probability, DSR_NEEDED)}, "
                 f"{'above' if deflated.probability > DSR_NEEDED else 'not above'} "
                 f"{DSR_NEEDED}. It counts {_settings(deflated.n_trials)}."
-                + _earlier(earlier_trials)
+                + _earlier(earlier_trials, earlier_known)
             ),
         ),
     )
@@ -137,10 +143,12 @@ def _settings(n: int) -> str:
     return "the one setting tried" if n == 1 else f"all {n} settings tried"
 
 
-def _earlier(n: int) -> str:
-    """The formula also needs the spread between the trials, and only this study's is known."""
+def _earlier(n: int, known: bool) -> str:
+    """The formula also needs the spread between the trials, not only their number."""
     if not n:
         return ""
+    if known:
+        return f" Of these, {n} {'is' if n == 1 else 'are'} from earlier studies."
     return (
         f" Of these, {n} {'is' if n == 1 else 'are'} from earlier studies and only raise the "
         "count. If the results of all of them were further apart than those of this study, "

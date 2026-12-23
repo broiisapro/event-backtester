@@ -40,7 +40,13 @@ def render(study: SavedStudy) -> str:
         lstrip_blocks=True,
     )
     return env.get_template("report.html.j2").render(
-        verdict=decide(metrics, deflated, cost=cost, earlier_trials=study.config.earlier_trials),
+        verdict=decide(
+            metrics,
+            deflated,
+            cost=cost,
+            earlier_trials=study.config.earlier_trials,
+            earlier_known=bool(study.config.earlier_sharpes),
+        ),
         made_up=_made_up(study.config.run.data),
         hypothesis=study.config.hypothesis,
         weaknesses=study.config.weaknesses,
