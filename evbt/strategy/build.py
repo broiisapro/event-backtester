@@ -1,10 +1,11 @@
 """From settings to a strategy."""
 
 from importlib import import_module
-from typing import cast
+from typing import Any, cast
 
-from evbt.config import ConfigError, CustomStrategyConfig, RunConfig
-from evbt.protocols import Strategy
+from evbt.config import ConfigError, CustomStrategyConfig, L2RunConfig, RunConfig
+from evbt.protocols import L2Strategy, Strategy
+from evbt.strategy.obi import OrderBookImbalance
 from evbt.strategy.tsmom import TimeSeriesMomentum
 
 
@@ -15,8 +16,20 @@ def build_strategy(config: RunConfig) -> Strategy:
     ``ConfigError`` if it can't be found or doesn't have both methods.
     """
     settings = config.strategy
-    if not isinstance(settings, CustomStrategyConfig):
-        return TimeSeriesMomentum(settings, bars_per_year=config.bars_per_year)
+    if isinstance(settings, CustomStrategyConfig):
+        return cast(Strategy, _custom(settings))
+    return TimeSeriesMomentum(settings, bars_per_year=config.bars_per_year)
+
+
+def build_l2_strategy(config: L2RunConfig) -> L2Strategy:
+    """The same for a run on order books."""
+    settings = config.strategy
+    if isinstance(settings, CustomStrategyConfig):
+        return cast(L2Strategy, _custom(settings))
+    return OrderBookImbalance(settings)
+
+
+def _custom(settings: CustomStrategyConfig) -> Any:
     module, _, name = settings.target.partition(":")
     try:
         made = getattr(import_module(module), name)(**settings.params)
@@ -24,4 +37,4 @@ def build_strategy(config: RunConfig) -> Strategy:
         raise ConfigError(f"strategy {settings.target}: {error}") from error
     if not (callable(getattr(made, "on_bar", None)) and callable(getattr(made, "on_fill", None))):
         raise ConfigError(f"strategy {settings.target} needs on_bar and on_fill")
-    return cast(Strategy, made)
+    return made

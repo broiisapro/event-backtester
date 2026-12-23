@@ -1,0 +1,24 @@
+# Order-book imbalance on a made-up order book, with orders that queue.
+# obi_naive.yaml is the same except for the fill model.
+mode: book
+seed: 7
+
+data:
+  kind: synth_book
+  symbol: SYN-A
+  date: 2024-01-01
+  seconds: 3600
+
+execution:
+  fills: {kind: queue, cancels_ahead: proportional}
+  delay_us: 50000
+  # No fees, so what separates the two runs is the fills alone.
+  maker_fee_bps: 0
+  taker_fee_bps: 0
+
+strategy:
+  name: obi
+  levels: 5
+  threshold: 0.3
+  horizon_s: 10
+  size: 0.1

@@ -14,6 +14,7 @@
 | `evbt/strategy/base.py` | `BaseStrategy` to build on, and the `MomentContext` a strategy works through |
 | `evbt/strategy/tsmom.py` | `TimeSeriesMomentum`, the reference strategy |
 | `evbt/risk/vol_target.py` | `vol_target_weights`: position sizes from volatility |
+| `evbt/strategy/obi.py` | `OrderBookImbalance`: leans to the heavier side of an order book |
 | `evbt/strategy/build.py` | `build_strategy`: from settings to a strategy |
 | `evbt/synth.py` | `synth_bars`: made-up prices from a seed |
 | `evbt/data/store.py` | Price files, with a manifest that has a checksum for each |
