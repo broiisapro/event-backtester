@@ -161,6 +161,34 @@ The [full report](results/index.html) is one file to download and open in a brow
 
 Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0. The results were worked out from it, and the licence's ban on commercial use holds for them too.
 
+## Does waiting in the queue matter?
+
+A run on an order book can fill its limit orders in two ways. The simple one fills an order as soon as anything trades at its price. The other puts it at the back of the queue, behind everything already waiting there. `evbt compare` puts such runs side by side:
+
+```sh
+uv run evbt run configs/obi_naive.yaml --out runs/naive
+uv run evbt run configs/obi_queue.yaml --out runs/queue
+uv run evbt compare runs/naive runs/queue
+```
+
+Both use a made-up order book, so their numbers say nothing about a market. The runs may differ in how orders fill and in nothing else; otherwise they are refused.
+
+| Row | How it is worked out |
+|---|---|
+| Orders sent | Every order, also those cancelled later. The strategy moves its order when the price moves, so there are many |
+| Share filled | Units traded as a share of units sent |
+| Gain | Equity at the end less the money at the start, after fees. What is still held counts at the last middle |
+| Better than the middle when filled | How far the price was on the good side of the middle between best bid and ask, at that moment |
+| Price move after 1, 10 and 60 seconds | How far the middle then moved in the direction of the trade. Below zero, it moved against it |
+
+The last two are averages in basis points, weighted by the amount traded. A fill too close to the end for a later price is left out. A waiting order is often filled just because the price is about to go through it. The last rows show that cost, and a model that fills too easily hides it.
+
+A run's folder doesn't have the orders that never filled, nor the prices after a fill. So each run is done once more from its manifest. If that gives other trades than the folder has, the comparison stops.
+
+How cancellations ahead of an order shorten its queue isn't known from the data. `cancels_ahead` in the settings goes from 0, where all of them are behind it, to 1, where all are ahead. A result that only holds for one of these values isn't a result.
+
+One hour of one asset can show that the way orders fill matters. It can't show that a strategy makes money, or how large the difference is on another day.
+
 ## What a study leaves behind
 
 | File | What is in it |
@@ -184,7 +212,8 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 | `evbt/eval/metrics.py` | `compute_metrics` and both intervals |
 | `evbt/eval/dsr.py` | `deflated_sharpe` |
 | `evbt/eval/study.py` | `save_study`, `load_study`, and `judge`, which gives the numbers for the verdict |
-| `evbt/eval/commands.py` | `evbt walkforward` |
+| `evbt/eval/compare.py` | `compare`: order-book runs side by side |
+| `evbt/eval/commands.py` | `evbt walkforward` and `evbt compare` |
 | `evbt/report/verdict.py` | `decide`: the rule above |
 | `evbt/report/render.py` | `render`: the page |
 | `evbt/report/commands.py` | `evbt report` |

@@ -1,0 +1,172 @@
+"""Order-book runs are compared on the same footing, with numbers worked out by hand."""
+
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import pytest
+from typer.testing import CliRunner
+
+from evbt.cli import build_app
+from evbt.config import L2RunConfig, load_config
+from evbt.eval.compare import CompareError, Middles, compare, fill_quality, replay, to_markdown
+from evbt.runs import run_to_folder
+from evbt.schemas import TRADES
+
+CONFIGS = Path(__file__).parent.parent / "configs"
+SECOND = 1_000_000
+
+
+def config(fills: dict[str, object], **changes: object) -> L2RunConfig:
+    base = load_config(CONFIGS / "obi_naive.yaml", L2RunConfig).model_dump()
+    base["data"]["seconds"] = 600
+    base["execution"]["fills"] = fills
+    return L2RunConfig.model_validate(base | changes)
+
+
+NAIVE = {"kind": "naive"}
+QUEUES = [{"kind": "queue", "cancels_ahead": share} for share in (0, "proportional", 1)]
+
+
+@pytest.fixture(scope="module")
+def folders(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
+    base = tmp_path_factory.mktemp("runs")
+    made = []
+    for i, fills in enumerate([NAIVE, *QUEUES]):
+        made.append(base / str(i))
+        run_to_folder(config(fills), made[-1])
+    return made
+
+
+def fills(*rows: tuple[int, str, float, float, float, int]) -> pl.DataFrame:
+    """Trades from (order_id, side, qty, price, middle, ts)."""
+    return pl.DataFrame(
+        [
+            (i, order, "A", side, qty, price, middle, 0.0, 0, ts, ts)
+            for i, (order, side, qty, price, middle, ts) in enumerate(rows, start=1)
+        ],
+        schema={name: (pl.Float64 if t.is_decimal() else t) for name, t in TRADES.items()},
+        orient="row",
+    ).cast(dict(TRADES))  # type: ignore[arg-type]
+
+
+# The numbers
+
+
+def test_the_move_after_a_fill_is_worked_out_by_side() -> None:
+    # The middle is 100, falls to 99 after 1 s and rises to 102 after 10 s.
+    middles = {
+        "A": Middles(
+            np.array([0, SECOND, 10 * SECOND, 100 * SECOND]), np.array([100.0, 99.0, 102.0, 102.0])
+        )
+    }
+    trades = fills((1, "buy", 1.0, 99.5, 100.0, 0))
+    found = fill_quality(trades, {1: 1.0}, middles, horizons_s=(1, 10))
+    assert found.kept_bps == pytest.approx(50)
+    assert [move.bps for move in found.moves] == pytest.approx([-100, 200])
+    sold = fill_quality(
+        fills((1, "sell", 1.0, 100.5, 100.0, 0)), {1: 1.0}, middles, horizons_s=(1, 10)
+    )
+    assert sold.kept_bps == pytest.approx(50)
+    assert [move.bps for move in sold.moves] == pytest.approx([100, -200])
+
+
+def test_larger_fills_weigh_more() -> None:
+    middles = {"A": Middles(np.array([0, SECOND, 9 * SECOND]), np.array([100.0, 101.0, 101.0]))}
+    trades = fills((1, "buy", 3.0, 100.0, 100.0, 0), (2, "sell", 1.0, 100.0, 100.0, 0))
+    found = fill_quality(trades, {1: 3.0, 2: 1.0}, middles, horizons_s=(1,))
+    assert found.moves[0].bps == pytest.approx((3 * 100 - 100) / 4)
+
+
+def test_a_fill_too_close_to_the_end_has_no_later_price() -> None:
+    middles = {"A": Middles(np.array([0, 5 * SECOND]), np.array([100.0, 101.0]))}
+    trades = fills((1, "buy", 1.0, 100.0, 100.0, 0), (2, "buy", 1.0, 101.0, 101.0, 5 * SECOND))
+    moves = fill_quality(trades, {1: 1.0, 2: 1.0}, middles, horizons_s=(1, 5, 6)).moves
+    assert [move.fills for move in moves] == [1, 1, 0]
+    assert moves[0].bps == pytest.approx(0)
+    assert moves[2].bps is None
+
+
+def test_orders_that_never_filled_count() -> None:
+    middles = {"A": Middles(np.array([0]), np.array([100.0]))}
+    trades = fills((1, "buy", 0.5, 100.0, 100.0, 0), (1, "buy", 0.5, 100.0, 100.0, 0))
+    found = fill_quality(trades, {1: 2.0, 2: 1.0, 3: 1.0}, middles)
+    assert (found.orders, found.orders_filled) == (3, 1)
+    assert found.share_filled == pytest.approx(0.25)
+
+
+def test_a_run_without_fills_has_no_averages() -> None:
+    found = fill_quality(TRADES.to_frame(), {1: 1.0}, {})
+    assert found.share_filled == 0
+    assert found.kept_bps is None
+    assert all(move.bps is None for move in found.moves)
+
+
+# Replaying
+
+
+def test_a_replay_is_the_run(folders: list[Path]) -> None:
+    again = replay(config(NAIVE))
+    assert again.trades.equals(pl.read_parquet(folders[0] / "trades.parquet"))
+    assert set(again.trades["order_id"]) <= set(again.sent)
+    # The middle just before a fill is the one the broker wrote down, or the book had not
+    # changed since: never one from later.
+    middles = again.middles["SYN-A"]
+    before = np.searchsorted(middles.ts, again.trades["ts"].to_numpy(), side="left") - 1
+    written = again.trades["ref_price"].cast(pl.Float64).to_numpy()
+    assert np.allclose(middles.price[before], written)
+
+
+def test_a_folder_changed_afterwards_is_noticed(folders: list[Path], tmp_path: Path) -> None:
+    for file in folders[0].iterdir():
+        (tmp_path / file.name).write_bytes(file.read_bytes())
+    trades = pl.read_parquet(tmp_path / "trades.parquet")
+    trades.head(5).write_parquet(tmp_path / "trades.parquet")
+    with pytest.raises(CompareError, match="gives other trades"):
+        compare([tmp_path, folders[1]])
+
+
+# Comparing
+
+
+def test_runs_that_differ_in_more_than_the_fills_are_refused(
+    folders: list[Path], tmp_path: Path
+) -> None:
+    other = config(QUEUES[0], seed=8)
+    run_to_folder(other, tmp_path / "other")
+    with pytest.raises(CompareError, match="seed"):
+        compare([folders[0], tmp_path / "other"])
+
+
+def test_a_run_on_bars_is_refused(folders: list[Path], tmp_path: Path) -> None:
+    code, output = evbt("run", CONFIGS / "tsmom_synthetic.yaml", "--out", tmp_path / "bars")
+    assert code == 0, output
+    with pytest.raises(CompareError, match="order book"):
+        compare([folders[0], tmp_path / "bars"])
+
+
+def test_waiting_in_a_queue_fills_fewer_orders(folders: list[Path]) -> None:
+    naive, behind, _, ahead = compare(folders)
+    assert naive.quality.share_filled > ahead.quality.share_filled
+    assert ahead.quality.share_filled >= behind.quality.share_filled
+    assert len({row.name for row in (naive, behind, ahead)}) == 3
+
+
+def evbt(*arguments: str | Path) -> tuple[int, str]:
+    result = CliRunner().invoke(build_app(), [str(argument) for argument in arguments])
+    return result.exit_code, result.output
+
+
+def test_the_command_prints_the_table(folders: list[Path]) -> None:
+    code, output = evbt("compare", *folders)
+    assert code == 0, output
+    assert to_markdown(compare(folders)) in output
+    for words in ("Orders sent", "Share filled", "Gain", "after 10 s"):
+        assert words in output
+
+
+def test_the_command_says_what_is_wrong(folders: list[Path], tmp_path: Path) -> None:
+    assert evbt("compare", folders[0])[0] == 2
+    code, output = evbt("compare", folders[0], tmp_path / "none")
+    assert code == 2
+    assert "manifest.json" in output
