@@ -59,14 +59,14 @@ The **data hash** is the SHA-256 of the manifest without the download times and 
 
 The data hash covers **the whole folder**, not only the files a run uses. Adding, removing or updating any price file in it, even one the run never reads, changes the hash, and repeating a run from its manifest then stops with "the prices have changed". A later download adds newer days, so it changes the hash too.
 
-So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. The registered study closes its last positions at the open of 1 December 2026, so it needs that day's bar too. `--end` is the day after the last one fetched:
+So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. The registered study uses [Coin Metrics' prices](#coin-metrics-one-price-a-day). It closes its last positions at the open of 1 December 2026, so it needs that day's bar too. `--end` is the day after the last one fetched:
 
 ```sh
-uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --end 2026-12-02 --out data/study
+uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --end 2026-12-02 --out data/study
 uv run evbt data check --data data/study
 ```
 
-Fetched this way into a new folder, the files hold the same days whenever you do it. Their hash is the same as long as Coinbase sends the same candles.
+Fetched this way into a new folder, the files hold the same days whenever you do it. Their hash is the same as long as Coin Metrics sends the same prices.
 
 ## Read them without seeing ahead
 
