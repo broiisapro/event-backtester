@@ -10,9 +10,8 @@ from itertools import count
 
 import polars as pl
 
-from evbt.book.l2 import L2Book
 from evbt.clock import ClockError, EventQueue
-from evbt.config import ConfigError, L2RunConfig, config_hash
+from evbt.config import L2RunConfig, config_hash
 from evbt.engine import OpenOrder, RunResult
 from evbt.events import (
     BookSide,
@@ -28,7 +27,7 @@ from evbt.events import (
     TimerEvent,
     TradePrint,
 )
-from evbt.execution.l2_broker import BookBroker
+from evbt.execution.cores import book_parts
 from evbt.ledger import CashLedger
 from evbt.protocols import (
     Book,
@@ -133,17 +132,18 @@ def run_books(config: L2RunConfig, handler: L2Handler) -> RunResult:
     """Run the config's strategy over the handler's order books. See ``replay_books``.
 
     The handler must be fresh: ``ValueError`` if it has already handed out an event.
-    ``ConfigError`` for ``core: cpp``, which doesn't exist yet.
+    ``CompiledPartMissing`` for ``core: cpp`` if the package was installed without it.
     """
-    if config.core == "cpp":
-        raise ConfigError("core: cpp isn't built into evbt yet. Use core: python.")
+    broker, new_book = book_parts(
+        config.core, config.execution, [handler.instrument(s) for s in handler.symbols()]
+    )
     ledger = CashLedger(config.initial_cash)
     open_orders = replay_books(
         handler,
-        BookBroker(config.execution, [handler.instrument(s) for s in handler.symbols()]),
+        broker,
         ledger,
         build_l2_strategy(config),
-        L2Book,
+        new_book,
         step_us=config.step_ms * 1000,
         mark_us=config.mark_ms * 1000,
     )

@@ -1,16 +1,20 @@
 """Runs on order books from settings to files, with the real broker and ledger."""
 
+from importlib.util import find_spec
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import polars as pl
 import pytest
 from typer.testing import CliRunner
 
-import evbt.cli
-from evbt import CompiledPartMissing
+import evbt
+from evbt import engine_l2
 from evbt.cli import build_app
 from evbt.config import ConfigError, L2RunConfig, RunConfig, load_run
 from evbt.engine_l2 import run_books
+from evbt.execution.cores import Core, book_parts
 from evbt.runs import open_books, read_manifest, read_tables, run_to_folder
 
 ROOT = Path(__file__).parents[1]
@@ -93,24 +97,44 @@ def test_bounds_and_recorded_books_are_refused_with_a_reason(tmp_path: Path) -> 
     assert not (tmp_path / "out").exists()
 
 
-def test_the_cpp_core_is_refused_until_there_is_one(tmp_path: Path) -> None:
+@pytest.mark.skipif(find_spec("evbt._core") is None, reason="installed without a C++ compiler")
+@pytest.mark.parametrize("path", CONFIGS, ids=["naive", "queue"])
+def test_the_core_changes_nothing_but_its_name(
+    path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = []
+
+    def noting(core: Core, *rest: Any) -> Any:
+        made.append(core)
+        return book_parts(core, *rest)
+
+    monkeypatch.setattr(engine_l2, "book_parts", noting)
+    for core in ("python", "cpp"):
+        settings = tmp_path / f"{core}.yaml"
+        settings.write_text(f"{path.read_text()}\ncore: {core}\n")
+        code, output = run_evbt("run", settings, "--out", tmp_path / core)
+        assert code == 0, output
+        assert read_manifest(tmp_path / core / "manifest.json").config.model_dump()["core"] == core
+    assert made == ["python", "cpp"]
+    assert read_tables(tmp_path / "cpp").trades.height > 100
+    for table in ("equity", "trades", "ledger"):
+        a, b = ((tmp_path / core / f"{table}.parquet").read_bytes() for core in ("python", "cpp"))
+        assert a == b, table
+
+
+def test_without_the_compiled_part_only_the_cpp_core_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing() -> ModuleType:
+        raise evbt.CompiledPartMissing
+
+    monkeypatch.setattr(evbt, "compiled_part", missing)
     path = tmp_path / "cpp.yaml"
     path.write_text(CONFIGS[0].read_text() + "\ncore: cpp\n")
     code, output = run_evbt("run", path, "--out", tmp_path / "out")
     assert code == 2
     (line,) = output.strip().splitlines()
-    assert line == "Error: core: cpp isn't built into evbt yet. Use core: python."
+    assert line.startswith("Error: evbt was installed without its compiled part")
     assert not (tmp_path / "out").exists()
-    assert load(CONFIGS[0]).core == "python"
-
-
-def test_a_missing_compiled_part_is_a_plain_message(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def missing(*_: object, **__: object) -> None:
-        raise CompiledPartMissing
-
-    monkeypatch.setattr(evbt.cli, "run_to_folder", missing)
-    code, output = run_evbt("run", CONFIGS[0], "--out", tmp_path / "out")
-    assert code == 2
-    assert output.startswith("Error: evbt was installed without its compiled part")
+    assert load(CONFIGS[0]).core == "python", "the default needs no compiler"
+    assert run_evbt("run", CONFIGS[0], "--out", tmp_path / "out")[0] == 0

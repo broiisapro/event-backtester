@@ -156,6 +156,8 @@ uv run evbt run configs/obi_queue.yaml --out runs/obi_queue
 
 With `kind: naive`, a waiting order fills with the first trade at its price or beyond. With `kind: queue`, everything that stood there before it has to go first. The strategy, `OrderBookImbalance`, holds the side of the book that has more waiting. The prices are made up, so its gain or loss means nothing.
 
+With `core: cpp` in the config, compiled code keeps the book and fills the orders. The results are the same and come somewhat faster, but it needs the package's [compiled part](architecture.md#the-compiled-part). The default is `core: python`.
+
 A strategy of your own is written as before. `ctx.history` doesn't work here, because there are no bars. Two methods take its place:
 
 | | |
