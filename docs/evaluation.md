@@ -161,6 +161,34 @@ The [full report](https://broiisapro.github.io/event-backtester/) is one file, a
 
 Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0. The results were worked out from it, and the licence's ban on commercial use holds for them too.
 
+## A second study: sharing the risk
+
+**It doesn't survive either, though it came closer.** The study in `configs/portfolio_rp.yaml` holds the same four coins and never sells them short. Each gets an equal share of the risk, and all of them are cut back when they move more. The prices, windows, costs and rule are those of the first study.
+
+| At 10 basis points per side, January 2019 to November 2026 | |
+|---|---|
+| Sharpe ratio a year | 0.66 |
+| 95 % interval | −0.04 to 1.36 by Lo's formula, −0.09 to 1.39 by the block bootstrap |
+| Deflated Sharpe ratio, as the study counts it | 0.97, but see below |
+| Total return | 74.8 % |
+| Largest drawdown | 22.7 % |
+
+- **It wasn't fixed in advance like the first one.** It was written after that result was known, and it uses the same prices. Its settings were written down before it was run, and what came out is what is shown.
+- **Both intervals include zero**, so by the rule it fails.
+- **It only holds coins, and these coins rose.** That was known beforehand. The result doesn't show that sharing the risk added anything.
+- **The deflated Sharpe ratio is too kind here.** It counts 15 settings, 12 of them from the first study. But it takes their spread from its own three, and those came out nearly alike. With the results of all 15, from the table of settings in each report, it is 0.46.
+- **The capacity can't be used.** The search ends at 9.2 billion dollars, where the largest order would be 12.9 times what is traded in a day. An account of about 71 million dollars would keep every order below a tenth of a day's volume. Exchanges report these volumes themselves, and some report too much.
+
+The two warnings about the deflated Sharpe ratio and the capacity were added to the report after the first run had shown the need for them. The study was then run again with the same data. Every result was the same.
+
+The [full report](https://broiisapro.github.io/event-backtester/portfolio/) is also [in this repository](results/portfolio/index.html), with [its manifest](results/portfolio/manifest.json). To repeat it, fetch the prices as for the first study, then:
+
+```sh
+uv run evbt data fetch coinmetrics-volume --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --end 2026-12-02 --out data/study
+uv run evbt walkforward configs/portfolio_rp.yaml --data data/study --out runs/portfolio
+uv run evbt report runs/portfolio --out runs/portfolio.html
+```
+
 ## How much money could it hold?
 
 A large order moves the price against itself. In a small account that hardly matters, and in a large one it can take everything the strategy earns. The **capacity** is the account at which all costs together have taken half of the Sharpe ratio there was before any costs.

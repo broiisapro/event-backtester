@@ -1,0 +1,16 @@
+# A small portfolio study on made-up prices, run by check_phase3.sh. Its result means nothing.
+# The prices drift upwards or downwards by chance, and the seed is one for which the strategy
+# earns something, because a strategy that loses money has no capacity to work out.
+run:
+  seed: 3
+  data:
+    kind: synth
+    symbols: [SYN-A, SYN-B, SYN-C]
+    start: 2016-01-01
+    days: 2000
+    trend: 0.5
+  costs: {fee_bps: 10}
+  strategy: {name: risk_parity, target_vol: 0.2}
+grid: {vol_window: [30, 60]}
+windows: {train_years: 3, test_years: 1, step_years: 1, start: 2016-01-01}
+capacity: {impact: 1.0, window_days: 20}

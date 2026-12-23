@@ -1,0 +1,24 @@
+{
+  "created_at": "2026-12-23T04:47:18+00:00",
+  "git_commit": "dfa0dd5c332aa10282318a9e8fefa6f322b7629d",
+  "study_sha256": "55cdc6b6717142ffd287494a399da784d6f6a97e2ddfb86c5adf97e770bba71d",
+  "config_hash": "437630ec7d4366252616842ef3f3e6c2234ff933b66f38f6294e35371806e1be",
+  "data_manifest_hash": "8c0d70b651523d747d0f98d2ad03633849ffc23c42c5185f47f47758bb977c03",
+  "volume_manifest_hash": "b5ebdd965a0fc2552e0afe85843f7818b2b8d5142b1bd45f4cdca8ba41883114",
+  "seed": 0,
+  "python_version": "3.12.13",
+  "package_versions": {
+    "evbt": "1.1.0",
+    "httpx": "0.29.0",
+    "jinja2": "3.1.6",
+    "msgspec": "0.23.0",
+    "numpy": "2.5.5",
+    "plotly": "7.2.0",
+    "polars": "2.2.0",
+    "pydantic": "2.14.4",
+    "pyyaml": "6.0.5",
+    "scipy": "1.18.1",
+    "tenacity": "9.2.1",
+    "typer": "0.29.5"
+  }
+}
