@@ -1,7 +1,8 @@
 """Looks over a data folder for what's broken and what's merely odd.
 
 Broken: a file the handler would refuse, or one the manifest can't vouch for. Odd,
-and worth explaining: missing bars, bars without volume and big jumps in price.
+and worth explaining: missing bars, bars without volume, big jumps in price and a file
+that stops before others like it.
 """
 
 import hashlib
@@ -33,7 +34,26 @@ def check_folder(root: Path) -> list[Report]:
     """A report for every file the manifest lists and every price file it doesn't, by name."""
     files = store.read_manifest(root)
     on_disk = {path.relative_to(root).as_posix() for path in root.glob("bars/**/*.parquet")}
-    return [_check_file(root, key, files.get(key)) for key in sorted(on_disk | set(files))]
+    # How far the files of each source and bar length go.
+    newest: dict[tuple[str, str], int] = {}
+    for entry in files.values():
+        kind = (entry.source, entry.granularity)
+        newest[kind] = max(entry.last_ts_close, newest.get(kind, entry.last_ts_close))
+
+    reports = []
+    for key in sorted(on_disk | set(files)):
+        report = _check_file(root, key, files.get(key))
+        if found := files.get(key):
+            until = newest[found.source, found.granularity]
+            seconds = GRANULARITIES.get(found.granularity)
+            if seconds and found.last_ts_close < until:
+                step = seconds * 1_000_000
+                report.notes.append(
+                    f"ends on {when(found.last_ts_close - step, step)}, while other "
+                    f"{found.source} {found.granularity} files go on to {when(until - step, step)}"
+                )
+        reports.append(report)
+    return reports
 
 
 def gap_lines(bars: pl.DataFrame, step: int) -> list[str]:
@@ -75,7 +95,8 @@ def when(ts_open: int, step: int | None) -> str:
 
 def span_of(bars: pl.DataFrame, step: int | None) -> str:
     opens = bars["ts_open"]
-    return f"{bars.height} bars, {when(opens[0], step)} to {when(opens[-1], step)}"
+    count = f"{bars.height} bar{'s' if bars.height > 1 else ''}"
+    return f"{count}, {when(opens[0], step)} to {when(opens[-1], step)}"
 
 
 def _check_file(root: Path, key: str, entry: store.FileEntry | None) -> Report:
