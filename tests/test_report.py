@@ -398,6 +398,26 @@ def test_report_command(folder: Path, page: str, tmp_path: Path) -> None:
     assert out.read_text(encoding="utf-8") == page
 
 
+@pytest.mark.parametrize("below", ["page.html", "folder/page.html"])
+def test_a_page_that_runs_into_a_file_is_refused_in_one_line(
+    folder: Path, tmp_path: Path, below: str
+) -> None:
+    (tmp_path / "file").write_text("mine")
+    code, output = evbt("report", folder, "--out", tmp_path / "file" / below)
+    assert code == 2
+    assert output.startswith("Error:")
+    assert len(output.strip().splitlines()) == 1
+    assert str(tmp_path / "file") in output
+    assert (tmp_path / "file").read_text() == "mine"
+
+
+def test_a_page_that_is_a_folder_is_refused_in_one_line(folder: Path, tmp_path: Path) -> None:
+    code, output = evbt("report", folder, "--out", tmp_path)
+    assert code == 2
+    assert output.startswith("Error:")
+    assert str(tmp_path) in output
+
+
 def test_a_folder_without_a_study_is_refused(tmp_path: Path) -> None:
     code, output = evbt("report", tmp_path, "--out", tmp_path / "report.html")
     assert code == 1

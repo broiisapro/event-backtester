@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+import evbt.eval.commands
 from evbt.cli import build_app
 from evbt.config import to_yaml
 from evbt.eval.costs import cost_table
@@ -17,7 +18,7 @@ from tests.test_walkforward import study_config
 RESULTS = ("equity", "trades", "windows", "train", "trials", "costs")
 
 
-def evbt(*arguments: str | Path) -> tuple[int, str]:
+def command(*arguments: str | Path) -> tuple[int, str]:
     result = CliRunner().invoke(build_app(), [str(argument) for argument in arguments])
     return result.exit_code, result.output
 
@@ -26,10 +27,25 @@ def evbt(*arguments: str | Path) -> tuple[int, str]:
 def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     base = tmp_path_factory.mktemp("study")
     (base / "study.yaml").write_text("# A comment.\n" + to_yaml(study_config()))
-    code, output = evbt("walkforward", base / "study.yaml", "--out", base / "wf")
+    code, output = command("walkforward", base / "study.yaml", "--out", base / "wf")
     assert code == 0, output
     assert "2 windows, 6 settings tried" in output
     return base
+
+
+@pytest.mark.parametrize("below", ["", "folder"])
+def test_a_file_in_place_of_the_output_folder_is_refused_before_the_study(
+    below: str, folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ran(*_: object, **__: object) -> None:
+        raise AssertionError("nothing should be run")
+
+    monkeypatch.setattr(evbt.eval.commands, "study_to_folder", ran)
+    (taken := tmp_path / "taken").write_text("mine")
+    code, output = command("walkforward", folder / "study.yaml", "--out", taken / below)
+    assert code == 2
+    assert output == f"Error: {taken} is a file, so --out can't be a folder there\n"
+    assert taken.read_text() == "mine"
 
 
 def test_the_folder_holds_the_study(folder: Path) -> None:
@@ -53,7 +69,7 @@ def test_the_study_file_is_kept_as_it_was_and_hashed(folder: Path) -> None:
 
 
 def test_a_second_run_writes_the_same_bytes(folder: Path) -> None:
-    code, output = evbt("walkforward", folder / "study.yaml", "--out", folder / "again")
+    code, output = command("walkforward", folder / "study.yaml", "--out", folder / "again")
     assert code == 0, output
     for name in RESULTS:
         file = f"{name}.parquet"
@@ -105,7 +121,7 @@ def test_a_study_that_cannot_run_writes_nothing(
     text = to_yaml(study_config())
     assert old in text
     (tmp_path / "study.yaml").write_text(text.replace(old, new))
-    result = evbt("walkforward", tmp_path / "study.yaml", "--out", tmp_path / "wf")
+    result = command("walkforward", tmp_path / "study.yaml", "--out", tmp_path / "wf")
     assert result[0] == code
     assert message in result[1]
     assert not (tmp_path / "wf").exists()

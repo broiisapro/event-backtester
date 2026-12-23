@@ -1,6 +1,7 @@
 """How much money a strategy can hold, against answers worked out by hand."""
 
 import math
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -126,6 +127,23 @@ def test_no_capacity_instead_of_a_number(made: tuple[pl.DataFrame, pl.DataFrame]
     assert result.reason is not None
     assert why in result.reason
     assert result.curve == ()
+
+
+def test_no_capacity_if_no_order_would_move_the_price() -> None:
+    equity, trades = account(UP)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = estimate(
+            equity,
+            trades,
+            y=1.0,
+            past=lambda symbol, ts: (VOLUME, 0.0),
+            impact=cost,
+            bars_per_year=365,
+        )
+    assert result.account is None
+    assert "no order would move the price" in str(result.reason)
+    assert result.gross_sharpe is not None
 
 
 def test_an_order_filled_in_parts_moves_the_price_as_one() -> None:

@@ -164,6 +164,9 @@ def estimate(
     if after <= before / 2:
         return none("the other costs alone take half of the Sharpe ratio or more")
 
+    if not at_one_dollar.any():
+        return none("no order would move the price, however large")
+
     # At the upper end the costs have taken the whole mean, so the answer lies in between.
     low, high = 0.0, float(net.mean() / at_one_dollar.mean())
     while high - low > 1e-12 * high:
