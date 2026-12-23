@@ -55,10 +55,10 @@ The **data hash** is the SHA-256 of the manifest without the download times and 
 
 The data hash covers **the whole folder**, not only the files a run uses. Adding, removing or updating any price file in it, even one the run never reads, changes the hash, and repeating a run from its manifest then stops with "the prices have changed". A later download adds newer days, so it changes the hash too.
 
-So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. For the registered study, which ends on 1 December 2026:
+So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. The registered study closes its last positions at the open of 1 December 2026, so it needs that day's bar too. `--end` is the day after the last one fetched:
 
 ```sh
-uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --end 2026-12-01 --out data/study
+uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --end 2026-12-02 --out data/study
 uv run evbt data check --data data/study
 ```
 
@@ -100,7 +100,7 @@ print(handler.universe(handler.now), closes.height)
 
 A candle is `[time, low, high, open, close, volume]`: low and high come **before** open and close. `time` is the start of the period, so a daily bar runs from midnight to midnight UTC. Both were checked against the service on 22 December 2026.
 
-Coinbase has [Market Data Terms of Use](https://www.coinbase.com/legal/market_data). Read them before you use the data; this project doesn't redistribute it.
+Coinbase has [Market Data Terms of Use](https://www.coinbase.com/legal/market_data). Read them before you use the data. This project doesn't redistribute it, and publishes no figures or results computed from it.
 
 ### Tiingo, for US funds
 
@@ -114,68 +114,10 @@ The key is read from `TIINGO_API_KEY`; `--env-file` loads it from `.env`. Prices
 
 This command has been tried against a made-up server, and against the real one only with a wrong key.
 
-## A look at the real prices
-
-The four assets of the study, daily, from Coinbase, downloaded on 22 December 2026 (UTC). Only prices were looked at here: no strategy was run on them.
-
-| Asset | First day | Last day | Bars | Days without a bar | Moves over 40 % |
-|---|---|---|---|---|---|
-| BTC-USD | 2016-01-01 | 2026-12-22 | 4009 | 0 | 0 |
-| ETH-USD | 2016-05-18 | 2026-12-22 | 3869 | 2 | 1 |
-| LTC-USD | 2016-08-17 | 2026-12-22 | 3779 | 1 | 4 |
-| BCH-USD | 2017-12-20 | 2026-12-22 | 3286 | 4 | 6 |
-
-`evbt data check` reports no broken file.
-
-### The gaps
-
-| Asset | Days | What's known |
-|---|---|---|
-| ETH-USD | 2016-05-21, 2016-05-22 | Coinbase has no hourly candle either. These days come before ether trading started on Coinbase's exchange, in the week of 24 May 2016 ([Finovate](https://finovate.com/coinbase-support-ether-will-rebrand-exchange-service-gdax/)). Bitfinex traded on both |
-| LTC-USD | 2016-08-20 | Coinbase has no hourly candle either. Litecoin trading opened on 23 August 2016 ([CoinDesk](https://coindesk.com/markets/2016/08/24/litecoin-price-spikes-10-as-coinbase-exchange-turns-on-trading)). Bitfinex traded that day |
-| BCH-USD | 2018-11-16 to 2018-11-19 | Coinbase paused Bitcoin Cash trading for a split of the chain ([FXStreet](https://www.fxstreet.com/cryptocurrencies/news/coinbase-to-shutdown-bitcoin-cash-bch-trading-ahead-of-hard-fork-201811141522)). Bitstamp traded on all four days. Coinbase's hourly candles have one for 19 November at 00:00 that its daily candles don't; the next are on 20 November at 22:00 |
-
-**The first days of ETH and LTC are not a real market.** Their bars start before the public launch, with little volume: at most 950 ETH a day from 18 to 23 May 2016, and about 200 LTC a day from 17 to 22 August 2016.
-
-### The big moves
-
-Each is the change from the close of the bar before to the close of the day named, on Coinbase and, over the same two days, elsewhere. All of them show on at least one other exchange, so none looks like a fault in the data.
-
-| Asset | Day | Coinbase | Bitstamp | Bitfinex | What's known |
-|---|---|---|---|---|---|
-| ETH-USD | 2020-03-12 | -43.3 % | -43.8 % | -44.1 % | The crash of March 2020 across crypto and other markets ([Decrypt](https://decrypt.co/61200/bitcoin-black-thursday-one-year-later)) |
-| LTC-USD | 2017-03-30 | +83.5 % | no data | +80.4 % | No cause confirmed |
-| LTC-USD | 2017-04-05 | +42.1 % | no data | +36.3 % | No cause confirmed |
-| LTC-USD | 2017-12-11 | +44.8 % | +45.6 % | +45.3 % | The surge of December 2017 ([Fortune](https://fortune.com/2017/12/12/bitcoin-ethereum-litecoin/)) |
-| LTC-USD | 2017-12-12 | +61.1 % | +47.8 % | +39.0 % | The same surge. Coinbase closed far above the others |
-| BCH-USD | 2018-11-20 | -44.1 % | -33.8 % | no data | Five days, across the pause above. Coinbase's bar for the 20th holds only its last two hours |
-| BCH-USD | 2018-12-20 | +51.5 % | +52.1 % | no data | No cause confirmed |
-| BCH-USD | 2019-04-02 | +45.3 % | +44.7 % | no data | A rally across crypto that began on 1 April ([Fortune](https://fortune.com/2019/04/02/bitcoin-price-surge-april-2019/)) |
-| BCH-USD | 2020-03-12 | -45.1 % | -44.8 % | no data | The crash of March 2020 |
-| BCH-USD | 2021-05-05 | +53.0 % | +53.0 % | +52.6 % | No cause confirmed |
-| BCH-USD | 2024-03-02 | +58.6 % | +58.5 % | +57.9 % | No cause confirmed |
-
-### Against another exchange
-
-Ten days per asset, picked at random from those both have, were compared with Bitstamp's daily bars. The figures are the largest difference found.
-
-| Asset | Days picked | Close | Open, high or low |
-|---|---|---|---|
-| BTC-USD | 2021-12-01, 2023-01-22, 2024-08-04, 2024-12-22, 2025-02-05, 2025-04-26, 2025-05-25, 2025-12-05, 2026-04-18, 2026-08-24 | 0.04 % | 0.07 % |
-| ETH-USD | 2017-10-08, 2018-03-12, 2018-11-26, 2019-04-09, 2022-05-15, 2022-06-11, 2024-05-07, 2024-05-22, 2025-05-26, 2026-02-01 | 0.18 % | 0.65 % |
-| LTC-USD | 2017-12-13, 2017-12-30, 2019-08-06, 2021-07-30, 2022-11-15, 2022-11-28, 2024-09-30, 2025-01-18, 2026-06-12, 2026-10-25 | 4.01 % | 14.91 % |
-| BCH-USD | 2018-09-23, 2019-10-31, 2020-04-26, 2022-01-01, 2023-02-06, 2024-05-18, 2025-10-13, 2026-03-12, 2026-09-17, 2026-12-16 | 0.42 % | 1.08 % |
-
-The two large LTC figures are both 13 December 2017. Over all shared days the middle difference between closes is under 0.1 % for each asset. Closes differ by more than 5 % on 2 days for BTC, 6 for ETH, 10 for LTC and 6 for BCH, mostly in late 2017, in Bitstamp's first days of litecoin in June 2017 (there Coinbase is within 2 % of Bitfinex) and around the Bitcoin Cash split. Results from those weeks depend on which exchange you ask.
-
-### Fetching twice
-
-Two downloads on 22 and 23 December 2026 (UTC), a few hours apart, gave identical bars for every day both had. Fetched with `--end 2026-12-01`, the data hash was `0fae471c05749e032ea1f0b72a66a914821f5a344961dbc468c60fcefaeaa04a` both times, with the package versions locked in this repository. Whether Coinbase revises old candles over weeks or months hasn't been tested.
-
 ## Known limits
 
 - **Only assets that still exist.** The four coins were picked today, knowing they lasted. Coins that died aren't in the data, so results on it look better than what could have been had at the time.
-- **Gaps stay gaps.** Coinbase sends no candle for some periods, and nothing is filled in. The ones found are listed above.
+- **Gaps stay gaps.** Coinbase sends no candle for some periods, and nothing is filled in. `evbt data check` lists them for your own files.
 - **One exchange.** Coinbase's prices and volumes are its own, not the whole market's.
 - **A candle is stored once.** One fetched moments after its period ended isn't asked for again, even if the exchange revises it. To start over, delete the file and fetch it.
 - **Exchange calendars are unknown.** For Tiingo files `check` skips weekends and gathers single missing weekdays, mostly holidays, on one line.
