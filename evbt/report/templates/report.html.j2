@@ -108,15 +108,16 @@ summary { cursor: pointer; padding: .25rem 0; }
 {% if capacity.account is none %}
 <p><strong>There is no capacity to name:</strong> {{ capacity.reason }}.</p>
 {% else %}
-<p><strong>About {{ capacity_size }}.</strong> A large order moves the price against itself. In an account of this size that and the other costs together take half of the Sharpe ratio there was before any costs. The account is taken to stay the same size throughout.</p>
+<p><strong>{% if capacity.largest_order > 1 %}Too large to believe: {{ capacity_size }}.{% else %}About {{ capacity_size }}.{% endif %}</strong> A large order moves the price against itself. In an account of this size that and the other costs together take half of the Sharpe ratio there was before any costs. The account is taken to stay the same size throughout.</p>
+<p>In an account of this size the largest order would be {{ capacity_order }} the volume of an average day.{% if capacity.largest_order > 1 %} Nobody could trade that, and the rule for what an order does to the price isn’t made for it. So this isn’t an amount the strategy could hold. It only says that costs of trading aren’t what limits it first.{% endif %}</p>
 <p class="quiet">This is a rough estimate, and it takes the Sharpe ratio at face value, also where the checks above don’t hold. How strongly an order moves the price is an assumption in the study file: at half that strength it would be {{ capacity_half }}, at twice {{ capacity_double }}. No other number in this report includes this cost.</p>
 <div class="card">
 <div class="chart" id="capacity" role="img" aria-label="Sharpe ratio after all costs by the size of the account. The table below has the numbers."></div>
 {{ table("After all costs, the effect on the price included", ["Account", "Sharpe a year"], capacity_rows) }}
 </div>
 {% endif %}
-{% endif %}
 
+{% endif %}
 {% if month_rows %}
 <h2>Growth out of sample</h2>
 <p>What 1 dollar became, after costs. Only test periods are shown: no setting was chosen on these prices.</p>

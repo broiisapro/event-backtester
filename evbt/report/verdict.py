@@ -36,8 +36,13 @@ class Verdict:
     warning: str | None = None
 
 
-def decide(metrics: Metrics, deflated: DeflatedSharpe | None, *, cost: str) -> Verdict:
-    """The verdict. ``cost`` says what trading cost, for example ``10 bps per side``."""
+def decide(
+    metrics: Metrics, deflated: DeflatedSharpe | None, *, cost: str, earlier_trials: int = 0
+) -> Verdict:
+    """The verdict. ``cost`` says what trading cost, for example ``10 bps per side``.
+
+    ``earlier_trials`` is how many of the trials are from earlier studies.
+    """
     if metrics.went_broke:
         return Verdict(
             kind="fails",
@@ -63,6 +68,7 @@ def decide(metrics: Metrics, deflated: DeflatedSharpe | None, *, cost: str) -> V
                 f"The deflated Sharpe ratio is {_apart(deflated.probability, DSR_NEEDED)}, "
                 f"{'above' if deflated.probability > DSR_NEEDED else 'not above'} "
                 f"{DSR_NEEDED}. It counts {_settings(deflated.n_trials)}."
+                + _earlier(earlier_trials)
             ),
         ),
     )
@@ -129,6 +135,17 @@ def _apart(value: float, limit: float) -> str:
 
 def _settings(n: int) -> str:
     return "the one setting tried" if n == 1 else f"all {n} settings tried"
+
+
+def _earlier(n: int) -> str:
+    """The formula also needs the spread between the trials, and only this study's is known."""
+    if not n:
+        return ""
+    return (
+        f" Of these, {n} {'is' if n == 1 else 'are'} from earlier studies and only raise the "
+        "count. If the results of all of them were further apart than those of this study, "
+        "the ratio is really lower."
+    )
 
 
 def _why_unclear(metrics: Metrics) -> str:

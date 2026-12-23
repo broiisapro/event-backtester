@@ -66,6 +66,9 @@ class Capacity(BaseModel):
     reason: str | None
     gross_sharpe: float | None
     other_costs_sharpe: float | None
+    largest_order: float | None = None
+    """The largest order in an account of that size, as a share of its day's average volume.
+    Above 1 the estimate is out of reach: no market takes that, and no rule covers it."""
     curve: tuple[Point, ...] = ()
 
 
@@ -130,7 +133,7 @@ def estimate(
     yearly = math.sqrt(bars_per_year)
     net = bar_returns(equity)
     try:
-        paid, at_one_dollar = _costs(equity, trades, len(net), y, past, impact)
+        paid, at_one_dollar, largest = _costs(equity, trades, len(net), y, past, impact)
     except (ValueError, StoreError) as error:
         return Capacity(
             account=None,
@@ -179,17 +182,20 @@ def estimate(
         reason=None,
         gross_sharpe=before * yearly,
         other_costs_sharpe=after * yearly,
+        largest_order=account * largest,
         curve=tuple(Point(account=a, sharpe=sharpe(math.sqrt(a)) * yearly) for a in sizes),
     )
 
 
 def _costs(
     equity: pl.DataFrame, trades: pl.DataFrame, n: int, y: float, past: Past, impact: Impact
-) -> tuple[Floats, Floats]:
+) -> tuple[Floats, Floats, float]:
     """What trading took from each return: as paid, and by impact at an account of 1 USD.
 
-    Both are shares of the account before the return.
+    Both are shares of the account before the return. The last one is the largest order of
+    that account, as a share of the average volume of a day.
     """
+    largest = 0.0
     paid, moved = np.zeros(n), np.zeros(n)
     qty, price, ref, fee = (
         pl.col(c).cast(pl.Float64) for c in ("qty", "price", "ref_price", "fee")
@@ -213,7 +219,8 @@ def _costs(
         share = size / values[row]
         traded, volatility = past(symbol, sent)
         paid[row] += cost / values[row]
+        largest = max(largest, share / traded)
         moved[row] += share * impact(
             share, daily_volume_usd=traded, daily_volatility=volatility, y=y
         )
-    return paid, moved
+    return paid, moved, largest
