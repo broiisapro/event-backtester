@@ -22,6 +22,7 @@ from evbt.synth import SynthBookHandler
 
 ROOT = Path(__file__).parent.parent
 SOURCE = "\n".join(path.read_text() for path in sorted((ROOT / "evbt").rglob("*.py")))
+SETTINGS = (ROOT / "pyproject.toml").read_text()
 BLOCK = re.compile(r"```(\w*)\n(.*?)```", re.DOTALL)
 
 
@@ -38,9 +39,9 @@ def words(text: str) -> set[str]:
 
 
 def unknown_names(text: str) -> list[str]:
-    """Names in `code` that are neither in the package nor in an example on the page."""
+    """Names in `code` that are not in the package, its settings or an example on the page."""
     examples = " ".join(body for kind, body in BLOCK.findall(text) if kind != "mermaid")
-    known = words(SOURCE) | words(examples)
+    known = words(SOURCE) | words(SETTINGS) | words(examples)
     unknown = []
     for name in sorted(set(re.findall(r"`([^`\n]+)`", BLOCK.sub("", text)))):
         is_path = re.fullmatch(r"evbt/[\w/]+\.py", name)

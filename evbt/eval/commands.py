@@ -1,4 +1,4 @@
-"""The ``evbt walkforward`` command."""
+"""The ``evbt walkforward`` and ``evbt compare`` commands."""
 
 import datetime as dt
 import platform
@@ -10,6 +10,7 @@ import typer
 
 from evbt.config import ConfigError, WalkForwardConfig, config_hash, parse_config
 from evbt.data.store import StoreError
+from evbt.eval.compare import CompareError, compare, to_markdown
 from evbt.eval.costs import cost_table, total_bps
 from evbt.eval.study import StudyManifest, file_hash, save_study
 from evbt.eval.walkforward import WalkForward, WindowError, check_closing, walk_forward
@@ -18,6 +19,7 @@ from evbt.runs import open_prices, package_versions, source_commit
 
 def register(app: typer.Typer) -> None:
     app.command("walkforward")(_walkforward)
+    app.command("compare")(_compare)
 
 
 def study_to_folder(study_file: Path, folder: Path, *, data: Path | None = None) -> WalkForward:
@@ -78,3 +80,25 @@ def _walkforward(
         f"{len(result.windows)} windows, {result.trials.height} settings tried, "
         f"{result.joined.equity.height} moments out of sample. Written to {out}"
     )
+
+
+def _compare(
+    runs: Annotated[
+        list[Path],
+        typer.Argument(exists=False, file_okay=False, help="Folders of two or more runs."),
+    ],
+) -> None:
+    """Compare order-book runs that differ only in how their orders fill.
+
+    Each run is done once more from its manifest, to see the orders that never filled and
+    the prices after each fill.
+    """
+    if len(runs) < 2:
+        typer.echo("Error: give at least two runs to compare", err=True)
+        raise typer.Exit(2)
+    try:
+        rows = compare(runs)
+    except (CompareError, ConfigError) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(2) from error
+    typer.echo(to_markdown(rows))

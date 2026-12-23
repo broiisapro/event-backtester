@@ -39,6 +39,7 @@
 | `evbt/report/verdict.py` | What a study's numbers allow anyone to say, by fixed rules |
 | `evbt/report/render.py` | Builds the report, one HTML file that works offline |
 | `evbt/report/commands.py` | The `evbt report` command |
+| `evbt/__init__.py` | The version, and `compiled_part`: the module built from the C++ files in `cpp/` |
 | `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult`, and `replay`, the loop itself |
 | `evbt/engine_l2.py` | `run_books`: the same for order books, and `replay_books`, its loop |
 | `evbt/runs.py` | `run_to_folder`: from settings to files, with a `RunManifest` to repeat the run from |
@@ -131,6 +132,12 @@ Equity can end up below zero, because a short position can lose more than the ac
 Working a strategy out on whole tables of prices is much faster. But one column shifted the wrong way lets it see the future, and delays, partial fills and order books don't fit.
 
 A bar could also be two events, one at its open and one at its close. Then a strategy could act between them, and daily prices don't say what was known in between. With one event the broker looks back at the bar's open. That's safe, because the order was sent before the bar began.
+
+## The compiled part
+
+`uv sync` compiles the C++ files in `cpp/` into one module, `evbt._core`. It's almost empty so far, and nothing in a run uses it yet. Code asks for it with `compiled_part`.
+
+Without a C++20 compiler the package installs all the same, only without that module. `evbt --version` then says so, and how to add it. When you work on the C++ files, set `EVBT_REQUIRE_COMPILED=1`: a file that doesn't compile is then an error, instead of a module that quietly isn't there. After a change in `cpp/`, `uv sync` builds it again.
 
 ## What a run leaves behind
 
