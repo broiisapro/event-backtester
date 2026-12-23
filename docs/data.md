@@ -37,6 +37,46 @@ uv run evbt data check --data data/synth
 
 The same seed gives the same files. `--missing-share` leaves days out and `--trend` adds slow trends. The files are kept under the source name `synth`, in `data/synth` unless you say otherwise, so they never change the hash of a folder of real prices. They say nothing about real markets.
 
+## Recorded order books
+
+```sh
+uv run evbt data fetch tardis --exchange EXCHANGE --symbol SYMBOL --date 2026-11-01 --types incremental_book_L2,trades --hours 1 --out data/l2
+```
+
+This downloads an exchange's order book and trades from [Tardis](https://docs.tardis.dev/downloadable-csv-files/overview). `EXCHANGE` and `SYMBOL` are Tardis's names, in the capitals and small letters it uses. **Read [the terms](#tardis-recorded-order-books) before you pick an exchange.** Only the first day of a month is given out without a key, so only those dates are accepted.
+
+A day's file is large. Its rows are in the order they arrived, so the download stops reading, and closes the connection, at the first row past `--hours`, counted from midnight UTC. Running it again does nothing if the file is intact and already has those hours. Asking for more hours downloads the file again from the start.
+
+```
+data/l2/tardis/
+  manifest.json
+  <exchange>/<data_type>/<date>/<symbol>.csv.gz
+```
+
+A file holds the source's rows as they came, header included. The manifest records up to which moment each file goes, its row count, a SHA-256 of the file and one of the rows in it. `l2_files.data_hash` gives one hash for the two files of a symbol and day. Other files in the folder don't change it, but fetching more hours of the same day does.
+
+### The columns
+
+From Tardis's page [Data types](https://docs.tardis.dev/downloadable-csv-files/data-types.md), read on 22 December 2026. Times are "microseconds since epoch", UTC.
+
+| Column | In | What the page says |
+|---|---|---|
+| `timestamp` | both | "timestamp provided by exchange in microseconds since epoch - if exchange does not provide one `local_timestamp` value is used as a fallback" |
+| `local_timestamp` | both | "message arrival timestamp in microseconds since epoch" |
+| `is_snapshot` | book | "`true` - if update was a part of initial order book snapshot" |
+| `side` | book | "`bid` - bid side of the book, buy orders", "`ask` - ask side of the book, sell orders" |
+| `side` | trades | "liquidity taker side (aggressor)": `buy`, `sell`, or `unknown` |
+| `price` | both | The level's price, or the trade's |
+| `amount` | book | "updated price level amount as provided by exchange, **not a delta** - an amount of `0` indicates that the price level can be removed" |
+| `amount` | trades | "trade amount as provided by exchange" |
+
+The page also says how to read the book:
+
+- "When a snapshot starts for a symbol (the previous row for that symbol was not a snapshot, or belonged to a snapshot with a different `local_timestamp`), existing order book state for that symbol must be discarded (all existing levels removed)".
+- "Files may contain non-snapshot updates before the first snapshot for a given symbol — skip these rows for that symbol until you encounter its first `is_snapshot=true` row."
+
+Very small amounts can be written like `8e-8`.
+
 ## The files
 
 ```
@@ -96,6 +136,8 @@ print(handler.universe(handler.now), closes.height)
 | `evbt/data/fetch_coinbase.py` | The Coinbase download |
 | `evbt/data/fetch_tiingo.py` | The Tiingo download |
 | `evbt/data/fetch_coinmetrics.py` | The Coin Metrics download |
+| `evbt/data/fetch_tardis.py` | The Tardis download |
+| `evbt/data/l2_files.py` | Where recorded order books are kept, their manifest and their hash |
 | `evbt/data/checks.py` | What `check` looks for |
 | `evbt/data/commands.py` | The `evbt data` commands |
 
@@ -121,6 +163,16 @@ This reads `PriceUSD` from Coin Metrics' community API, which needs no key. It a
 - **When it is known.** The last of those intervals is the minute after midnight, and publication can take five minutes. A bar ends at midnight, so its price shows up that much early. Nothing can gain from it, since the next trade is a day later. A day is stored once it is five minutes old.
 
 **Licence:** the community data is under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): no commercial use, and credit is required. Where you show anything computed from it, write "Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0" and say what you changed. That wording is this project's own; we found none that Coin Metrics prescribes. We found no other terms for this data on 22 December 2026, so check for yourself. None of the data is in this repository.
+
+### Tardis, recorded order books
+
+Tardis's [terms of service](https://docs.tardis.dev/legal/terms-of-service.md), last modified 28 October 2026. This is a short account, not legal advice, so read them yourself.
+
+- The data may not be passed on. Clause 9.3 lets you show what you work out from it "in charts, statistics, research reports, academic papers and similar work".
+- **Coinbase is different.** Clause 23 governs its data instead. Among other things it forbids using Coinbase data, or anything derived from it, to "validate, benchmark or otherwise improve any artificial intelligence or machine learning model, algorithm, agent or other automated system", and showing derived works to others. That rules out testing this backtester or a strategy on Coinbase files, so don't. The command warns if you try.
+- The exchange's own market data terms apply as well. Check them for the exchange you pick.
+
+None of the data is in this repository, and tests use made-up files in the same format.
 
 ### Tiingo, for US funds
 
