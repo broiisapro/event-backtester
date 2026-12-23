@@ -13,10 +13,12 @@ from typer.testing import CliRunner
 
 from evbt.cli import build_app
 from evbt.config import FileData, to_yaml
+from evbt.eval.capacity import Capacity, Point
 from evbt.eval.commands import study_to_folder
 from evbt.eval.dsr import DeflatedSharpe
 from evbt.eval.metrics import Metrics
-from evbt.eval.study import SavedStudy, judge, load_study
+from evbt.eval.study import SavedStudy, file_hash, judge, load_study, save_study
+from evbt.eval.walkforward import Joined, WalkForward
 from evbt.report.render import render
 from evbt.report.verdict import decide
 from evbt.schemas import EQUITY, TRADES
@@ -287,6 +289,69 @@ def test_a_study_that_never_traded_still_has_a_report(study: SavedStudy) -> None
 
 
 # The command
+
+
+def with_capacity(study: SavedStudy) -> SavedStudy:
+    curve = tuple(
+        Point(account=2_000_000 * 10 ** (step / 6), sharpe=1 - 0.5 * 10 ** (step / 12))
+        for step in range(-18, 7)
+    )
+    return replace(
+        study,
+        capacity=Capacity(
+            account=curve[18].account,
+            reason=None,
+            gross_sharpe=1.0,
+            other_costs_sharpe=1.0,
+            curve=curve,
+        ),
+    )
+
+
+def test_the_capacity_and_its_curve_are_shown(study: SavedStudy) -> None:
+    page = render(with_capacity(study))
+    text = text_of(page)
+    assert "About $2,000,000." in text
+    assert "$2,000,000 (the capacity)" in text
+    charts = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
+    curve, found = charts["capacity"]["data"]
+    assert len(curve["x"]) == 25
+    assert (found["x"], found["y"]) == ([2_000_000], [0.5])
+
+
+def test_no_capacity_says_why_and_draws_nothing(study: SavedStudy) -> None:
+    nothing = Capacity(
+        account=None,
+        reason="the strategy made nothing before costs",
+        gross_sharpe=-0.3,
+        other_costs_sharpe=-0.5,
+    )
+    page = render(replace(study, capacity=nothing))
+    assert "There is no capacity to name: the strategy made nothing before costs." in text_of(page)
+    assert 'id="capacity"' not in page
+
+
+def test_a_study_that_did_not_ask_for_a_capacity_has_no_word_of_it(page: str) -> None:
+    assert "How much money it could hold" not in page
+
+
+def test_the_capacity_is_kept_in_the_folder(study: SavedStudy, tmp_path: Path) -> None:
+    walk = WalkForward(
+        windows=(),
+        chosen=(),
+        joined=Joined(equity=study.equity, trades=study.trades, parts=()),
+        summary=study.windows,
+        train=study.train,
+        trials=study.trials,
+    )
+    text = to_yaml(study.config).encode()
+    manifest = study.manifest.model_copy(update={"study_sha256": file_hash(text)})
+    wanted = with_capacity(study).capacity
+    save_study(tmp_path, walk, study.costs, text, manifest, wanted)
+    assert load_study(tmp_path).capacity == wanted
+    # Another study in the same folder that has none doesn't keep the old one.
+    save_study(tmp_path, walk, study.costs, text, manifest)
+    assert load_study(tmp_path).capacity is None
 
 
 def evbt(*arguments: str | Path) -> tuple[int, str]:

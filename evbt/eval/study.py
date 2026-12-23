@@ -12,6 +12,7 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict
 
 from evbt.config import WalkForwardConfig, parse_config
+from evbt.eval.capacity import Capacity
 from evbt.eval.costs import COSTS
 from evbt.eval.dsr import DeflatedSharpe, deflated_sharpe_from_returns
 from evbt.eval.metrics import Metrics, bar_returns, compute_metrics
@@ -31,6 +32,7 @@ _TABLES = {
 
 STUDY_FILE = "study.yaml"
 """The study's own settings, copied into its folder."""
+CAPACITY_FILE = "capacity.json"
 
 
 class StudyManifest(BaseModel):
@@ -63,6 +65,8 @@ class SavedStudy:
     train: pl.DataFrame
     trials: pl.DataFrame
     costs: pl.DataFrame
+    capacity: Capacity | None = None
+    """None if the study didn't ask for it."""
 
 
 def file_hash(text: bytes) -> str:
@@ -75,6 +79,7 @@ def save_study(
     costs: pl.DataFrame,
     study_file: bytes,
     manifest: StudyManifest,
+    capacity: Capacity | None = None,
 ) -> None:
     """Write the folder. It is made if needed, and files already in it are replaced.
 
@@ -93,6 +98,11 @@ def save_study(
     for name, table in tables.items():
         table.write_parquet(folder / f"{name}.parquet")
     (folder / STUDY_FILE).write_bytes(study_file)
+    (folder / CAPACITY_FILE).unlink(missing_ok=True)
+    if capacity is not None:
+        (folder / CAPACITY_FILE).write_text(
+            capacity.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
     (folder / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
 
@@ -112,8 +122,12 @@ def load_study(folder: Path) -> SavedStudy:
     for name in ("windows", "train", "trials", "costs"):
         if tables[name].schema != _TABLES[name]:
             raise SchemaError(f"{name}.parquet doesn't have the expected columns")
+    saved = folder / CAPACITY_FILE
     return SavedStudy(
-        config=parse_config(text.decode("utf-8"), WalkForwardConfig), manifest=manifest, **tables
+        config=parse_config(text.decode("utf-8"), WalkForwardConfig),
+        manifest=manifest,
+        capacity=Capacity.model_validate_json(saved.read_bytes()) if saved.exists() else None,
+        **tables,
     )
 
 

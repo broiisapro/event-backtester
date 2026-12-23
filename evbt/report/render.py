@@ -15,6 +15,7 @@ from markupsafe import Markup
 from plotly.offline import get_plotlyjs  # type: ignore[import-untyped]
 
 from evbt.config import FileData, SynthData, TsmomConfig
+from evbt.eval.capacity import Capacity
 from evbt.eval.costs import total_bps
 from evbt.eval.dsr import DeflatedSharpe
 from evbt.eval.metrics import DAY, Interval, Metrics, drawdowns
@@ -52,6 +53,9 @@ def render(study: SavedStudy) -> str:
         cost_rows=_cost_rows(study.costs),
         trial_rows=_trial_rows(study),
         month_rows=_month_rows(study.equity),
+        capacity=study.capacity,
+        capacity_size=_dollars(study.capacity.account if study.capacity else None),
+        capacity_rows=_capacity_rows(study.capacity),
         fact_rows=_fact_rows(study, cost),
         study_sha256=study.manifest.study_sha256,
         plotly_js=Markup(get_plotlyjs()),
@@ -83,6 +87,13 @@ def number(value: float | None, digits: int = 2) -> str:
 
 def _range(interval: Interval | None) -> str:
     return "\u2013" if interval is None else f"{signed(interval[0])} to {signed(interval[1])}"
+
+
+def _dollars(value: float | None) -> str:
+    """Rounded to two digits: the estimate is rough, and more would look exact."""
+    if value is None:
+        return "\u2013"
+    return f"${float(f'{value:.2g}'):,.0f}" if value >= 1 else f"${value:.2g}"
 
 
 def _cost_text(study: SavedStudy) -> str:
@@ -174,6 +185,18 @@ def _cost_rows(costs: pl.DataFrame) -> list[Row]:
     ]
 
 
+def _capacity_rows(capacity: Capacity | None) -> list[Row]:
+    """Every third point of the curve. The capacity itself is one of them."""
+    return [
+        (
+            _dollars(point.account)
+            + (" (the capacity)" if capacity and point.account == capacity.account else ""),
+            number(point.sharpe),
+        )
+        for point in (capacity.curve[::3] if capacity else ())
+    ]
+
+
 def _trial_rows(study: SavedStudy) -> list[Row]:
     yearly = math.sqrt(study.config.run.bars_per_year)
     chosen = study.windows["setting"].to_list()
@@ -244,6 +267,8 @@ def setting_words(text: str) -> str:
 
 def _charts(study: SavedStudy) -> dict[str, Chart]:
     charts = {"costs": _cost_chart(study.costs)}
+    if study.capacity is not None and study.capacity.curve:
+        charts["capacity"] = _capacity_chart(study.capacity)
     return charts | _curves(study.equity) if study.equity.height else charts
 
 
@@ -336,6 +361,64 @@ def _cost_chart(costs: pl.DataFrame) -> Chart:
     layout["xaxis"] |= {"type": "category", "showspikes": False}
     layout["yaxis"] |= {"zeroline": True, "zerolinecolor": "--axis", "zerolinewidth": 1}
     return {"data": [points], "layout": layout}
+
+
+def _capacity_chart(capacity: Capacity) -> Chart:
+    assert capacity.account is not None
+    assert capacity.gross_sharpe is not None
+    half = capacity.gross_sharpe / 2
+    hover = "<b>%{y:.2f}</b> at $%{x:,.2s}<extra></extra>"
+    curve = {
+        "type": "scatter",
+        "mode": "lines",
+        "x": [float(f"{point.account:.4g}") for point in capacity.curve],
+        "y": [round(point.sharpe, 4) for point in capacity.curve],
+        "line": {"color": "--series", "width": 2},
+        "hovertemplate": hover,
+    }
+    found = {
+        "type": "scatter",
+        "mode": "markers+text",
+        "x": [float(f"{capacity.account:.4g}")],
+        "y": [round(half, 4)],
+        "text": [f"{_dollars(capacity.account)} "],
+        "textposition": "bottom left",
+        "textfont": {"color": "--ink", "size": 13},
+        "marker": {
+            "color": "--series",
+            "size": 11,
+            "opacity": 1,
+            "line": {"color": "--surface", "width": 2},
+        },
+        "hovertemplate": hover,
+    }
+    layout = _layout(y={"tickformat": ".2~f"}, hovermode="closest")
+    layout["xaxis"] |= {"type": "log", "tickprefix": "$", "tickformat": "~s", "dtick": 1}
+    layout["shapes"] = [
+        {
+            "type": "line",
+            "xref": "paper",
+            "x0": 0,
+            "x1": 1,
+            "y0": half,
+            "y1": half,
+            "layer": "below",
+            "line": {"color": "--ink-2", "width": 1.5, "dash": "6px,4px"},
+        }
+    ]
+    layout["annotations"] = [
+        {
+            "xref": "paper",
+            "x": 1,
+            "xanchor": "right",
+            "y": half,
+            "yanchor": "bottom",
+            "text": f"half of the {number(capacity.gross_sharpe)} before costs",
+            "showarrow": False,
+            "font": {"color": "--ink-2", "size": 12},
+        }
+    ]
+    return {"data": [curve, found], "layout": layout}
 
 
 def _layout(*, y: dict[str, Any], hovermode: str) -> Chart:
