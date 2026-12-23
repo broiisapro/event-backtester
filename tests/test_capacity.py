@@ -78,6 +78,9 @@ def test_a_case_with_a_known_answer(extra: float) -> None:
     result = found(equity, trades)
     assert result.account == pytest.approx(root**2 * VOLUME / SHARE, rel=0.01)
     assert result.reason is None
+    # Every order is a tenth of the account.
+    assert result.account is not None
+    assert result.largest_order == pytest.approx(SHARE * result.account / VOLUME, rel=1e-6)
 
 
 def test_a_stronger_impact_leaves_room_for_less() -> None:

@@ -303,6 +303,7 @@ def with_capacity(study: SavedStudy) -> SavedStudy:
             reason=None,
             gross_sharpe=1.0,
             other_costs_sharpe=1.0,
+            largest_order=0.04,
             curve=curve,
         ),
     )
@@ -311,13 +312,43 @@ def with_capacity(study: SavedStudy) -> SavedStudy:
 def test_the_capacity_and_its_curve_are_shown(study: SavedStudy) -> None:
     page = render(with_capacity(study))
     text = text_of(page)
-    assert "About $2,000,000." in text
-    assert "$2,000,000 (the capacity)" in text
-    assert "at half that strength it would be $8,000,000, at twice $500,000." in text
+    assert "About $2 million." in text
+    assert "$2 million (the capacity)" in text
+    assert "at half that strength it would be $8 million, at twice $500,000." in text
     charts = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
     curve, found = charts["capacity"]["data"]
     assert len(curve["x"]) == 25
     assert (found["x"], found["y"]) == ([2_000_000], [0.5])
+
+
+def test_a_capacity_nobody_could_trade_is_not_called_one(study: SavedStudy) -> None:
+    small = with_capacity(study)
+    assert "largest order would be 4 % of the volume" in text_of(render(small))
+    assert small.capacity is not None
+    huge = small.capacity.model_copy(update={"largest_order": 12.94})
+    text = text_of(render(replace(study, capacity=huge)))
+    assert "Too large to believe: $2 million." in text
+    assert "About $2 million" not in text
+    assert "largest order would be 12.9 times the volume" in text
+
+
+def test_billions_are_not_written_with_a_g(study: SavedStudy) -> None:
+    base = with_capacity(study).capacity
+    assert base is not None
+    curve = tuple(p.model_copy(update={"account": p.account * 4600}) for p in base.curve)
+    large = base.model_copy(update={"account": curve[18].account, "curve": curve})
+    page = render(replace(study, capacity=large))
+    charts = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
+    ticks = charts["capacity"]["layout"]["xaxis"]["ticktext"]
+    assert ticks == ["$10 million", "$100 million", "$1 billion", "$10 billion"]
+    assert "$9.2 billion (the capacity)" in text_of(page)
+
+
+def test_trials_of_earlier_studies_only_raise_the_count() -> None:
+    alone, after = (decide(GOOD, CERTAIN, cost=COST, earlier_trials=n).checks[2] for n in (0, 9))
+    assert "earlier" not in alone.text
+    assert "9 are from earlier studies and only raise the count" in after.text
+    assert after.passed == alone.passed
 
 
 def test_no_capacity_says_why_and_draws_nothing(study: SavedStudy) -> None:

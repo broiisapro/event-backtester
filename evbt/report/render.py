@@ -40,7 +40,7 @@ def render(study: SavedStudy) -> str:
         lstrip_blocks=True,
     )
     return env.get_template("report.html.j2").render(
-        verdict=decide(metrics, deflated, cost=cost),
+        verdict=decide(metrics, deflated, cost=cost, earlier_trials=study.config.earlier_trials),
         made_up=_made_up(study.config.run.data),
         hypothesis=study.config.hypothesis,
         weaknesses=study.config.weaknesses,
@@ -55,6 +55,7 @@ def render(study: SavedStudy) -> str:
         month_rows=_month_rows(study.equity),
         capacity=study.capacity,
         capacity_size=_dollars(study.capacity.account if study.capacity else None),
+        capacity_order=_times(study.capacity.largest_order if study.capacity else None),
         capacity_half=_dollars(_at_impact(study.capacity, 0.5)),
         capacity_double=_dollars(_at_impact(study.capacity, 2)),
         capacity_rows=_capacity_rows(study.capacity),
@@ -95,7 +96,18 @@ def _dollars(value: float | None) -> str:
     """Rounded to two digits: the estimate is rough, and more would look exact."""
     if value is None:
         return "\u2013"
-    return f"${float(f'{value:.2g}'):,.0f}" if value >= 1 else f"${value:.2g}"
+    rounded = float(f"{value:.2g}")
+    for size, name in ((1e9, " billion"), (1e6, " million")):
+        if rounded >= size:
+            return f"${rounded / size:,.4g}{name}"
+    return f"${rounded:,.0f}" if rounded >= 1 else f"${rounded:g}"
+
+
+def _times(share: float | None) -> str:
+    """A share of something, as a percentage below one and as a multiple above."""
+    if share is None:
+        return "\u2013"
+    return f"{share:.1f} times" if share > 1 else f"{share * 100:.2g} % of"
 
 
 def _cost_text(study: SavedStudy) -> str:
@@ -390,13 +402,19 @@ def _capacity_chart(capacity: Capacity) -> Chart:
     assert capacity.account is not None
     assert capacity.gross_sharpe is not None
     half = capacity.gross_sharpe / 2
-    hover = "<b>%{y:.2f}</b> at $%{x:,.2s}<extra></extra>"
+    hover = "<b>%{y:.2f}</b> at %{customdata}<extra></extra>"
+    # Plotly would write a billion as G.
+    tens = range(
+        math.ceil(math.log10(capacity.curve[0].account)),
+        math.floor(math.log10(capacity.curve[-1].account)) + 1,
+    )
     curve = {
         "type": "scatter",
         "mode": "lines",
         "x": [float(f"{point.account:.4g}") for point in capacity.curve],
         "y": [round(point.sharpe, 4) for point in capacity.curve],
         "line": {"color": "--series", "width": 2},
+        "customdata": [_dollars(point.account) for point in capacity.curve],
         "hovertemplate": hover,
     }
     found = {
@@ -405,6 +423,7 @@ def _capacity_chart(capacity: Capacity) -> Chart:
         "x": [float(f"{capacity.account:.4g}")],
         "y": [round(half, 4)],
         "text": [f"{_dollars(capacity.account)} "],
+        "customdata": [_dollars(capacity.account)],
         "textposition": "bottom left",
         "textfont": {"color": "--ink", "size": 13},
         "marker": {
@@ -416,7 +435,11 @@ def _capacity_chart(capacity: Capacity) -> Chart:
         "hovertemplate": hover,
     }
     layout = _layout(y={"tickformat": ".2~f"}, hovermode="closest")
-    layout["xaxis"] |= {"type": "log", "tickprefix": "$", "tickformat": "~s", "dtick": 1}
+    layout["xaxis"] |= {
+        "type": "log",
+        "tickvals": [10.0**n for n in tens],
+        "ticktext": [_dollars(10.0**n) for n in tens],
+    }
     layout["shapes"] = [
         {
             "type": "line",
