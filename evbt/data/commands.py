@@ -9,7 +9,15 @@ from typing import Annotated
 import polars as pl
 import typer
 
-from evbt.data import checks, fetch_coinbase, fetch_coinmetrics, fetch_tiingo, store
+from evbt.data import (
+    checks,
+    fetch_coinbase,
+    fetch_coinmetrics,
+    fetch_tardis,
+    fetch_tiingo,
+    l2_files,
+    store,
+)
 from evbt.synth import synth_bars
 
 app = typer.Typer(no_args_is_help=True, help="Get and check price files.")
@@ -32,7 +40,10 @@ def coinbase(
         str | None, typer.Option(help="The day after the last one to fetch. Default: up to now.")
     ] = None,
 ) -> None:
-    """Download Coinbase's public candles. Running it again fetches only what's missing."""
+    """Download Coinbase's public candles. Running it again fetches only what's missing.
+
+    Coinbase's terms forbid most uses of this data: see docs/data.md.
+    """
     if granularity not in fetch_coinbase.GRANULARITIES:
         choices = " or ".join(fetch_coinbase.GRANULARITIES)
         raise typer.BadParameter(f"must be {choices}", param_hint="--granularity")
@@ -119,6 +130,68 @@ def tiingo(
                 raise typer.Exit(1) from None
             span = checks.span_of(result.bars, 86_400_000_000)
             typer.echo(f"{name}: {span}, {result.new} new")
+
+
+@fetch.command()
+def tardis(
+    exchange: Annotated[str, typer.Option(help="Tardis's name for the exchange.")],
+    symbol: Annotated[str, typer.Option(help="One name, like BTC-USD.")],
+    date: Annotated[str, typer.Option(help="The first day of a month, as 2026-11-01.")],
+    out: Annotated[Path, typer.Option(help="The data folder.")] = Path("data/l2"),
+    types: Annotated[
+        str, typer.Option(help="incremental_book_L2, trades or both, with a comma between.")
+    ] = ",".join(l2_files.TYPES),
+    hours: Annotated[
+        int, typer.Option(min=1, max=24, help="How many hours, counted from midnight UTC.")
+    ] = 1,
+) -> None:
+    """Download a recorded order book and its trades from Tardis. Needs no key.
+
+    Check the terms of Tardis and of the exchange first: see docs/data.md.
+    """
+    day = _day(date, "--date")
+    if day.day != 1:
+        raise typer.BadParameter(
+            "only the first day of a month, like 2026-11-01, is given out without a key, "
+            "and no key is used here",
+            param_hint="--date",
+        )
+    wanted = list(dict.fromkeys(name.strip() for name in types.split(",") if name.strip()))
+    if not wanted:
+        raise typer.BadParameter("names nothing", param_hint="--types")
+    if not set(wanted) <= set(l2_files.TYPES):
+        choices = " or ".join(l2_files.TYPES)
+        raise typer.BadParameter(f"must be {choices}", param_hint="--types")
+    for option, name in (("--exchange", exchange), ("--symbol", symbol)):
+        try:
+            store.check_name(name)
+        except store.StoreError as error:
+            raise typer.BadParameter(str(error), param_hint=option) from None
+
+    if exchange.startswith("coinbase"):
+        typer.echo(
+            "Warning: Tardis's terms don't allow using Coinbase files to test or improve "
+            "an algorithm or other automated system: see docs/data.md.",
+            err=True,
+        )
+    with fetch_tardis.client() as http:
+        for data_type in wanted:
+            try:
+                result = fetch_tardis.download(
+                    http,
+                    out,
+                    exchange=exchange,
+                    data_type=data_type,
+                    symbol=symbol,
+                    date=day,
+                    hours=hours,
+                    now=_now(),
+                )
+            except (fetch_coinbase.FetchError, store.StoreError) as error:
+                typer.echo(str(error), err=True)
+                raise typer.Exit(1) from None
+            had = "" if result.new else ", already there"
+            typer.echo(f"{data_type}: {result.rows} rows, the first {hours} hour(s) of {day}{had}")
 
 
 def _report(name: str, bars: pl.DataFrame, new: int, step: int) -> None:
