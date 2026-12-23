@@ -280,7 +280,7 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 
 - The intervals and the deflated Sharpe ratio assume that the future is like the test period. None of them can see a market change.
 - The deflated Sharpe ratio assumes independent trials. Settings of one strategy resemble each other, so counting each in full is on the strict side.
-- Settings of earlier studies only raise the count. The formula also needs the spread between all trials, and it only has the one of this study. If the earlier results were further apart, the deflated Sharpe ratio comes out too high.
+- With `earlier_trials` alone, settings of earlier studies only raise the count. The formula also needs the spread between all trials, and then it only has the one of this study. If the earlier results were further apart, the deflated Sharpe ratio comes out too high. `earlier_sharpes` avoids that: it gives the Sharpe ratio per bar of each of them, as in the `trials.parquet` of their study.
 - It corrects for the settings in the study file. It can't know about ideas that were tried and never written down.
 - Selling short costs nothing extra, and the size of an order doesn't move the price. Only the capacity counts that.
 - A position still open at the very last price is valued there. Closing it isn't charged.

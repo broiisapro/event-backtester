@@ -258,3 +258,19 @@ def test_a_capacity_is_part_of_the_study() -> None:
 def test_wrong_capacity_settings_are_named(values: str, place: str) -> None:
     with pytest.raises(ConfigError, match=place):
         parse_config(STUDY.read_text() + f"\ncapacity: {values}\n", WalkForwardConfig)
+
+
+def test_every_earlier_trial_has_a_sharpe_or_none_has() -> None:
+    text = (ROOT / "configs/portfolio_rp.yaml").read_text(encoding="utf-8")
+    assert text.count("earlier_trials: 12 ") == 1
+    old = parse_config(text, WalkForwardConfig)
+    assert "earlier_sharpes" not in to_yaml(old), "an old study keeps its hash"
+    published = json.loads((ROOT / "docs/results/portfolio/manifest.json").read_text())
+    assert config_hash(old) == published["config_hash"]
+
+    values = ", ".join(["0.01"] * 12)
+    known = parse_config(f"{text}\nearlier_sharpes: [{values}]\n", WalkForwardConfig)
+    assert known.earlier_sharpes == (0.01,) * 12
+    assert parse_config(to_yaml(known), WalkForwardConfig) == known
+    with pytest.raises(ConfigError, match="has 1 values, but earlier_trials is 12"):
+        parse_config(f"{text}\nearlier_sharpes: [0.01]\n", WalkForwardConfig)

@@ -141,7 +141,8 @@ def load_study(folder: Path) -> SavedStudy:
 def judge(study: SavedStudy) -> tuple[Metrics, DeflatedSharpe | None]:
     """The metrics of the joined test parts, and their deflated Sharpe ratio.
 
-    Every grid setting counts as a trial, and so do the settings of earlier studies. The
+    Every grid setting counts as a trial, and so do the settings of earlier studies. If the
+    study file gives the Sharpe ratios of those too, the spread is that of all trials. The
     deflated Sharpe is None if there is no Sharpe to deflate.
     """
     run = study.config.run
@@ -150,8 +151,9 @@ def judge(study: SavedStudy) -> tuple[Metrics, DeflatedSharpe | None]:
     )
     if metrics.sharpe is None:
         return metrics, None
-    trials = study.trials["sharpe_per_bar"].to_list()
-    earlier = study.config.earlier_trials
+    known = study.config.earlier_sharpes
+    trials = [*study.trials["sharpe_per_bar"], *known]
+    earlier = study.config.earlier_trials - len(known)
     if len(trials) == 1 and earlier:
         return metrics, None
     return metrics, deflated_sharpe_from_returns(
