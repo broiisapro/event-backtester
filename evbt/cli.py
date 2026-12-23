@@ -87,6 +87,10 @@ def _run(
     # A strategy of your own is looked up from the folder you're in, after everything else.
     sys.path.append(str(Path.cwd()))
     first, last, expected = _midnight(start), _midnight(end), None
+    for place in (out, *out.parents):
+        if place.is_file():
+            typer.echo(f"Error: {place} is a file, so --out can't be a folder there", err=True)
+            raise typer.Exit(2)
     try:
         if settings.suffix == ".json":
             if start or end:
