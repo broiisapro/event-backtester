@@ -2,14 +2,17 @@
 
 import datetime as dt
 import gzip
+import json
 from decimal import Decimal
 from pathlib import Path
 
 import httpx
 import pytest
 from polars.testing import assert_frame_equal
+from typer.testing import CliRunner
 
 from evbt.book.l2 import L2Book
+from evbt.cli import build_app
 from evbt.config import L2RunConfig, TardisData, load_run
 from evbt.data import fetch_tardis, l2_files, store
 from evbt.data.l2_handler import TardisBookHandler
@@ -351,6 +354,57 @@ def test_a_changed_file_is_not_read(tmp_path: Path, data_type: str) -> None:
 
     with pytest.raises(store.StoreError, match="checksum"):
         TardisBookHandler(wanted(), tmp_path)
+
+
+@pytest.mark.parametrize("data_type", l2_files.TYPES)
+def test_one_different_size_changes_the_hash(tmp_path: Path, data_type: str) -> None:
+    for name, size in (("one", "1"), ("two", "2")):
+        book_size = size if data_type == "incremental_book_L2" else "1"
+        trade_size = size if data_type == "trades" else "1"
+        save(
+            tmp_path / name,
+            [*snapshot(5), book_row(6, "bid", "99.00", book_size)],
+            [trade_row(7, "buy", "101.00", trade_size)],
+        )
+    key = l2_files.file_path(EXCHANGE, data_type, "BTCUSD", DAY)
+    one, two = (l2_files.read_manifest(tmp_path / name)[key] for name in ("one", "two"))
+    assert (one.rows, one.until) == (two.rows, two.until), "nothing but the rows' content differs"
+
+    hashes = {
+        l2_files.data_hash(tmp_path / name, exchange=EXCHANGE, symbol="BTCUSD", date=DAY)
+        for name in ("one", "two")
+    }
+
+    assert len(hashes) == 2
+
+
+@pytest.mark.parametrize("bid", ["101.00", "101.50"], ids=["at the ask", "above it"])
+@pytest.mark.parametrize("start_hour", [0, 1])
+def test_a_crossed_snapshot_stops_a_run_with_one_line(
+    tmp_path: Path, bid: str, start_hour: int
+) -> None:
+    crossed = [*snapshot(5), book_row(5, "bid", bid, "1", snapshot=True)]
+    later = book_row(HOUR + 1, "bid", "99.00", "3")
+    save(tmp_path / "files", [*crossed, later], [])
+    example = Path(__file__).parents[1] / "configs/obi_queue.yaml"
+    settings = load_run(example).model_dump(mode="json")
+    settings["data"] = wanted(start_hour=start_hour).model_dump(mode="json")
+    (tmp_path / "run.yaml").write_text(json.dumps(settings))
+    out = tmp_path / "out"
+
+    result = CliRunner().invoke(
+        build_app(),
+        ["run", str(tmp_path / "run.yaml"), "--data", str(tmp_path / "files"), "--out", str(out)],
+    )
+
+    assert result.exit_code == 1, result.output
+    (line,) = result.output.strip().splitlines()
+    assert line.startswith("Error: ")
+    assert "BTCUSD.csv.gz" in line
+    assert f"local_timestamp {MIDNIGHT + 5} is crossed" in line
+    assert f"bid of {bid}" in line
+    assert "ask of 101.00" in line
+    assert not out.exists()
 
 
 @pytest.mark.parametrize(

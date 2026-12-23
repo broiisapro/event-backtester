@@ -98,6 +98,7 @@ while event := handler.next_event():
 
 - **Order.** Events go by `local_timestamp`, which becomes `ts`; `timestamp` becomes `exchange_ts`. At the same `ts` trades come before the book, so a trade is known before the change it caused. Otherwise rows keep the order of their file.
 - **Snapshots.** The snapshot rows of one `local_timestamp` become one `BookSnapshot`, best price first. Book rows before the first snapshot are left out. Every other book row is a `BookChange`.
+- **A crossed book.** A snapshot with a bid at or above an ask stops the run with an error that names the file and the time, and no tables are written: a snapshot replaces the whole book, so neither side is the newer one to believe. This also holds for a snapshot before `start_hour`. A later single change that crosses the other side is different: the change stands and the levels it crosses are dropped.
 - **A later `start_hour`.** The handler reads the day from the start and hands out one snapshot of the book as it stood just before that hour, stamped with the time of the last message that made it. Fetch up to the end of the run: `--hours` is `start_hour` plus `hours`.
 - **Whole ticks and lots.** A price that isn't a whole number of `tick_size` stops the run. A size is rounded down to whole `lot_size`: a trade of less than one lot is left out, and a level with less than one is empty.
 - **Trust.** Both files must be in the manifest, go far enough and match their checksums. A row that makes no sense or is out of order stops the run. `handler.data_hash` says which data it was.
