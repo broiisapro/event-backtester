@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+import msgspec
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -129,6 +130,74 @@ def test_a_trade_and_the_change_it_caused_count_once() -> None:
     )
     assert desk.feed(trade(3, "sell", 99, 4)) == []
     assert desk.feed(trade(4, "sell", 99, 1)) == [(1, 1, 99)]
+
+
+def test_new_orders_in_the_same_change_as_a_trade_do_not_hide_later_cancellations() -> None:
+    """The same market, reported in two changes or in one. Both must fill us alike."""
+    for reported in ([level(2, "bid", 99, 5), level(2, "bid", 99, 8)], [level(2, "bid", 99, 8)]):
+        desk = Desk(queue(share=1.0), snapshot(1))
+        desk.broker.submit(order(1, 1, "buy", 2, limit=99))
+        # 5 of the 10 ahead trade and 3 lots join behind. Then 3 of those ahead are cancelled.
+        assert desk.feed(trade(2, "sell", 99, 5), *reported, level(3, "bid", 99, 5)) == []
+        assert desk.feed(trade(4, "sell", 99, 4)) == [(1, 2, 99)]
+
+
+def test_a_trade_hidden_by_as_many_new_orders_is_settled_too() -> None:
+    desk = Desk(queue(share=1.0), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 2, limit=99))
+    # The level even grows, and the next trade comes before anybody cancels.
+    desk.feed(trade(2, "sell", 99, 2), level(2, "bid", 99, 12))
+    desk.feed(trade(3, "sell", 99, 2), level(3, "bid", 99, 10))
+    # 6 are ahead. 5 of them are cancelled, so 1 is left.
+    desk.feed(level(4, "bid", 99, 5))
+    assert desk.feed(trade(5, "sell", 99, 2)) == [(1, 1, 99)]
+
+
+def test_each_trade_waits_for_its_own_change() -> None:
+    desk = Desk(queue(share=1.0), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 5, limit=99))
+    # Both trades arrive before the two changes. The first change shows only the first trade.
+    desk.feed(trade(2, "sell", 99, 2), trade(3, "sell", 99, 4))
+    desk.feed(level(4, "bid", 99, 8), level(5, "bid", 99, 4))
+    assert desk.feed(trade(6, "sell", 99, 4)) == []
+    assert desk.feed(trade(7, "sell", 99, 1)) == [(1, 1, 99)]
+
+
+def test_one_change_can_show_two_trades_and_new_orders() -> None:
+    desk = Desk(queue(share=1.0), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 5, limit=99))
+    # 6 lots trade and 3 join, so 4 are ahead and 3 behind. Then 3 ahead are cancelled.
+    desk.feed(trade(2, "sell", 99, 2), trade(2, "sell", 99, 4), level(2, "bid", 99, 7))
+    desk.feed(level(3, "bid", 99, 4))
+    assert desk.feed(trade(4, "sell", 99, 2)) == [(1, 1, 99)]
+
+
+@pytest.mark.parametrize(
+    ("traded", "ahead"),
+    # The level goes from 30 to 27 to 24 in one message. All 6 traded, or 3 did and 3 cancelled.
+    [(6, 4), (3, 4)],
+)
+def test_one_message_can_change_a_level_twice(traded: int, ahead: int) -> None:
+    desk = Desk(queue(share=1.0), snapshot(1), level(1, "bid", 99, 10))
+    desk.broker.submit(order(1, 1, "buy", 5, limit=99))
+    # 20 lots stand behind us, so only the count decides our place.
+    desk.feed(level(2, "bid", 99, 30))
+    desk.feed(trade(3, "sell", 99, traded), level(3, "bid", 99, 27), level(3, "bid", 99, 24))
+    assert desk.feed(trade(4, "sell", 99, ahead)) == []
+    assert desk.feed(trade(5, "sell", 99, 1)) == [(1, 1, 99)]
+
+
+def test_the_exchange_clock_does_not_matter() -> None:
+    """It can be off, so nothing may go by it."""
+    fills = []
+    for clock in (0, -50, 50):
+        desk = Desk(queue(share=1.0), snapshot(1))
+        desk.broker.submit(order(1, 1, "buy", 2, limit=99))
+        for event in (trade(2, "sell", 99, 5), level(3, "bid", 99, 8), level(4, "bid", 99, 5)):
+            off = clock if isinstance(event, BookChange) else 0
+            desk.feed(msgspec.structs.replace(event, exchange_ts=event.ts + off))
+        fills.append(desk.feed(trade(5, "sell", 99, 4)))
+    assert fills == [[(1, 2, 99)]] * 3
 
 
 @pytest.mark.parametrize(
