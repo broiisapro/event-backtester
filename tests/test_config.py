@@ -1,5 +1,6 @@
 """Settings: they survive a trip through YAML, and mistakes are named."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -221,3 +222,39 @@ def test_a_grid_can_vary_the_parameters_of_a_custom_strategy() -> None:
     assert strategy.params == {"window": 10, "scale": 1.5}
     with pytest.raises(ValueError, match="wndow"):
         WalkForwardConfig(run=run, grid=GridConfig({"wndow": (10, 20)}))
+
+
+ROOT = Path(__file__).parents[1]
+STUDY = ROOT / "configs/preregistered.yaml"
+
+
+def test_a_study_without_a_capacity_keeps_its_hash() -> None:
+    """The registered study is tied to the hash its published result has."""
+    published = json.loads((ROOT / "docs/results/manifest.json").read_text())["config_hash"]
+    study = load_config(STUDY, WalkForwardConfig)
+    assert study.capacity is None
+    assert config_hash(study) == published
+    assert "capacity" not in to_yaml(study)
+    assert parse_config(to_yaml(study), WalkForwardConfig) == study
+
+
+def test_a_capacity_is_part_of_the_study() -> None:
+    text = STUDY.read_text() + "\ncapacity: {impact: 0.8}\n"
+    study = parse_config(text, WalkForwardConfig)
+    assert study.capacity is not None
+    assert (study.capacity.impact, study.capacity.window_days) == (0.8, 30)
+    assert config_hash(study) != config_hash(load_config(STUDY, WalkForwardConfig))
+    assert parse_config(to_yaml(study), WalkForwardConfig) == study
+
+
+@pytest.mark.parametrize(
+    ("values", "place"),
+    [
+        ("{}", "capacity.impact"),
+        ("{impact: 0}", "capacity.impact"),
+        ("{impact: 1, window_days: 1}", "capacity.window_days"),
+    ],
+)
+def test_wrong_capacity_settings_are_named(values: str, place: str) -> None:
+    with pytest.raises(ConfigError, match=place):
+        parse_config(STUDY.read_text() + f"\ncapacity: {values}\n", WalkForwardConfig)

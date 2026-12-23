@@ -22,7 +22,9 @@ from pydantic import (
     Field,
     JsonValue,
     RootModel,
+    SerializerFunctionWrapHandler,
     ValidationError,
+    model_serializer,
     model_validator,
 )
 
@@ -236,6 +238,20 @@ class WindowsConfig(_Settings):
         return self
 
 
+class CapacityConfig(_Settings):
+    """How a study works out what size of account its strategy could still trade.
+
+    An order costs ``impact * daily volatility * sqrt(order size / daily volume)`` on top
+    of the other costs. It's worked out from finished runs; no run charges it.
+    """
+
+    impact: float = Field(gt=0)
+    """The factor in front. 1 means that trading a whole day's volume moves the price by
+    one day's volatility."""
+    window_days: int = Field(default=30, ge=2)
+    """Days that the average volume and the volatility are measured over."""
+
+
 class WalkForwardConfig(_Settings):
     """A study: choose settings on each train part, then judge them on the test part."""
 
@@ -259,6 +275,16 @@ class WalkForwardConfig(_Settings):
     weaknesses: tuple[str, ...] = ()
     """Known limits of the study, one sentence each, written before it is run. The report
     prints them."""
+    capacity: CapacityConfig | None = None
+    """None leaves it out of the study, and out of the settings when they are written."""
+
+    @model_serializer(mode="wrap")
+    def _without_an_unused_capacity(self, write: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Studies from before this setting existed keep their hash.
+        values: dict[str, Any] = write(self)
+        if self.capacity is None:
+            del values["capacity"]
+        return values
 
     @model_validator(mode="after")
     def _every_setting_can_run(self) -> Self:
