@@ -1,5 +1,6 @@
 """Delay, size limits, limit orders and cancelling."""
 
+import math
 from decimal import Decimal
 
 import pytest
@@ -68,6 +69,24 @@ def test_a_bar_without_volume_fills_nothing(share: float | None) -> None:
     broker.submit(limit(2, 0, "buy", 200))
     assert broker.on_market_event(bar(1, volume=0)) == []
     assert [f.order_id for f in broker.on_market_event(bar(2))] == [1, 2]
+
+
+def test_a_bar_whose_volume_is_not_known_fills_when_there_is_no_limit() -> None:
+    broker = BarBroker(CostConfig())
+    broker.submit(market(1, 0, qty=5))
+    broker.submit(limit(2, 0, "buy", 200))
+    fills = broker.on_market_event(bar(1, open=103, volume=math.nan))
+    assert [(f.order_id, f.qty, f.price) for f in fills] == [(1, 5, 103), (2, 1, 103)]
+
+
+def test_a_share_of_a_volume_that_is_not_known_is_an_error() -> None:
+    """Filling nothing would look like a result, and filling everything would ignore the limit."""
+    broker = BarBroker(CostConfig(max_participation=0.1))
+    unknown = bar(1, volume=math.nan)
+    assert broker.on_market_event(unknown) == [], "no order, so no question"
+    broker.submit(market(1, 0))
+    with pytest.raises(ValueError, match=r"max_participation.*volume of A.*not known"):
+        broker.on_market_event(unknown)
 
 
 def test_two_orders_share_the_volume_of_a_bar_by_id() -> None:
