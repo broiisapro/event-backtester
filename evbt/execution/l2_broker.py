@@ -56,6 +56,17 @@ class _Message:
         self.cancels = cancels
 
 
+class _Traded:
+    """Lots of a trade that no change of the book has shown yet."""
+
+    __slots__ = ("lots", "shown_at")
+
+    def __init__(self, lots: int) -> None:
+        self.lots = lots
+        self.shown_at: int | None = None
+        """When a change arrived that was set against this trade."""
+
+
 class _Market:
     """What the broker keeps for one asset."""
 
@@ -67,8 +78,8 @@ class _Market:
         """Market orders that have arrived and found too little in the book."""
         self.waiting: list[_Order] = []
         """Limit orders in the book, in the order in which they arrived."""
-        self.traded: defaultdict[tuple[BookSide, int], int] = defaultdict(int)
-        """Lots traded at a level that no change of the book has shown yet."""
+        self.traded: defaultdict[tuple[BookSide, int], list[_Traded]] = defaultdict(list)
+        """Trades at a level that changes of the book may still show, the oldest first."""
         self.taken: defaultdict[tuple[BookSide, int], int] = defaultdict(int)
         """Lots our own orders took from a level since the exchange last reported it."""
 
@@ -93,7 +104,8 @@ class BookBroker:
     - A trade fills no more than its own size, all of our orders together.
 
     A trade and the change of the book it caused are counted once: the change is set
-    against the trades already seen at that level.
+    against the trades already seen at that level. If the change
+    shows less than was traded, new orders made up for the rest.
     """
 
     def __init__(self, config: L2ExecutionConfig, instruments: Sequence[Instrument]) -> None:
@@ -231,18 +243,14 @@ class BookBroker:
         market.waiting = [one for one in market.waiting if one.left]
         if queue:
             for side in {one.side for one in reached}:
-                market.traded[side, trade.price_ticks] += trade.size_lots
+                market.traded[side, trade.price_ticks].append(_Traded(trade.size_lots))
 
     def _change(self, market: _Market, change: BookChange, book: BookView) -> None:
         level = change.side, change.price_ticks
         market.taken.pop(level, None)
         before = book.size_at(*level)
         smaller = max(0, before - change.size_lots)
-        by_trades = min(smaller, market.traded.get(level, 0))
-        if by_trades:
-            market.traded[level] -= by_trades
-        if not change.size_lots or not market.traded.get(level):
-            market.traded.pop(level, None)
+        by_trades = self._shown_trades(market, change, smaller)
         for one in market.waiting:
             if one.side != change.side:
                 # The other side has come to our price, so nobody can be left ahead.
@@ -255,6 +263,34 @@ class BookBroker:
                         one.ahead, self._cancelled_ahead(one.ahead, cancelled, before - by_trades)
                     )
                 one.ahead = min(one.ahead, change.size_lots)
+
+    @staticmethod
+    def _shown_trades(market: _Market, change: BookChange, smaller: int) -> int:
+        """How many of the lots that a level lost were traded, from the trades seen there.
+
+        A change is set against the oldest trade first, and against the next one only if it
+        has lots left. If it shows less than was traded, new orders came in the same change
+        and made up for the rest. So a trade is settled as soon as a later message changes
+        the level again. This goes by arrival, because the exchange's clock can be off.
+        """
+        level = change.side, change.price_ticks
+        if level not in market.traded:
+            return 0
+        found = 0
+        still_open: list[_Traded] = []
+        for trade in market.traded.pop(level):
+            if trade.shown_at is not None and trade.shown_at < change.ts:
+                continue
+            lots = min(trade.lots, smaller - found)
+            if lots or (not still_open and not found):
+                trade.shown_at = change.ts
+            found += lots
+            trade.lots -= lots
+            if trade.lots:
+                still_open.append(trade)
+        if still_open and change.size_lots:
+            market.traded[level] = still_open
+        return found
 
     def _cancelled_ahead(self, ahead: int, cancelled: int, size: int) -> int:
         """How many of the cancelled lots were ahead of us, rounded down."""

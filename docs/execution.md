@@ -121,7 +121,7 @@ The gain on the short part is 8.23391065 × (3463.7709 - 3417.3531) = **382.20**
     4. If a level shrinks by more than was traded there, the rest was cancelled. The data doesn't say whose orders those were, so `cancels_ahead` sets the share that was ahead: `0` is the most careful, `1` the most hopeful, and `proportional` (the default) goes by how much of the queue is ahead at that moment. Never more is ahead than the level still shows.
     5. A trade beyond its price means that nobody is left ahead. So does an offer from the other side at its price.
 
-**Counted once.** A trade and the book change it caused are two messages about the same lots. The trade moves the queue, and the change is then set against it, so only what goes beyond the trades counts as cancelled.
+**Counted once.** A trade and the book change it caused are two messages about the same lots. The trade moves the queue, and the change is then set against it, so only what goes beyond the trades counts as cancelled. One change can hold a trade and new orders together, and then the level shrinks by less than was traded. So a trade is set against the next message that changes its level, the oldest trade first. Whatever that message doesn't show was made up for by new orders, and later changes count in full.
 
 ### A worked example
 
@@ -151,7 +151,8 @@ The same events with the other settings, as lots filled after each of the three 
 
 - **Your own effect on the market.** The recorded market never saw your order. Others trade and cancel as they did, and the lots you take are back as soon as the exchange reports the level again.
 - **Orders that aren't shown.** Hidden orders ahead of you would make you wait longer.
-- **A change that arrives before its trade.** The change is then taken for a cancellation, and the trade moves the queue a second time, so an order can fill too early. A trade that arrives first is counted correctly.
+- **A change that arrives before its trade.** The change is then taken for a cancellation, and the trade moves the queue a second time, so an order can fill too early. A trade that arrives before its change is counted once.
+- **Other changes between a trade and its own.** If one trade's change comes in several messages, or another change of the level arrives in between, what comes later counts as cancelled, and an order can fill too early. If one message shows several trades and new orders at once, a trade can stay unsettled until the next change, which hides a cancellation, and an order can fill too late. `cancels_ahead: 0` limits the first: cancellations then only move an order when the level gets smaller than what was ahead.
 - **A price that moves through yours without a trade.** In a real market your order would have traded with whoever came to your price. Here it waits for the next printed trade.
 - **Trades with yourself.** Nothing stops your own buy and sell orders from crossing.
 
