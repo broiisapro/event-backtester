@@ -11,6 +11,7 @@ from evbt import schemas
 from evbt.config import (
     ConfigError,
     CustomStrategyConfig,
+    FileData,
     RunConfig,
     TsmomConfig,
     load_config,
@@ -191,3 +192,5 @@ def test_the_example_settings_can_be_read() -> None:
     config = load_config(ROOT / "configs" / "tsmom.yaml", RunConfig)
     assert isinstance(config.strategy, TsmomConfig)
     assert config.strategy.lookback + config.strategy.skip == 365
+    assert isinstance(config.data, FileData)
+    assert config.data.source == "coinmetrics"

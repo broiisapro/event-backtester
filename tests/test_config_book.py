@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from evbt.config import (
     ConfigError,
@@ -73,8 +74,8 @@ def test_wrong_values_are_named(old: str, new: str, place: str) -> None:
 
 TARDIS = BOOK.replace(
     "{kind: synth_book, symbol: X, date: 2024-01-01, seconds: 60}",
-    "{kind: tardis, symbol: BTC-USD, date: 2024-01-01, start_hour: 14, hours: 2, "
-    "tick_size: 0.01, lot_size: 1e-8}",
+    "{kind: tardis, exchange: some-exchange, symbol: BTC-USD, date: 2024-01-01, "
+    "start_hour: 14, hours: 2, tick_size: 0.01, lot_size: 1e-8}",
 )
 
 
@@ -98,3 +99,12 @@ def test_the_hash_of_a_bar_run_is_still_what_it_was() -> None:
     """A study is tied to its hash, so nothing new may slip into these settings."""
     config = load_config(ROOT / "configs/tsmom_synthetic.yaml", RunConfig)
     assert config_hash(config) == "7409954da5126669f259f7f28ef1478c38baa228bd19b0b0eea4b3c1c0f5f993"
+
+
+def test_a_recorded_book_says_which_exchange_it_is_from() -> None:
+    values = {"kind": "tardis", "symbol": "BTC-USD", "date": "2024-01-01"}
+    with pytest.raises(ValidationError, match="exchange"):
+        TardisData.model_validate(values)
+    with pytest.raises(ValidationError, match="exchange"):
+        TardisData.model_validate(values | {"exchange": "../elsewhere"})
+    assert TardisData.model_validate(values | {"exchange": "some-exchange"}).symbol == "BTC-USD"

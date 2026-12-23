@@ -1,14 +1,16 @@
 # Time-series momentum on four coins, daily: the return over a year, leaving out the
 # last month, decides between long and short.
 #
-# An example of a single run, not the study. Its prices are downloaded first.
+# An example of a single run, not the study. Download its prices first:
+#   uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD \
+#     --start 2016-01-01 --out data
 seed: 0
 initial_cash: 1000000
 bars_per_year: 365
 
 data:
   kind: files
-  source: coinbase
+  source: coinmetrics
   granularity: 1d
   symbols: [BTC-USD, ETH-USD, LTC-USD, BCH-USD]
 
