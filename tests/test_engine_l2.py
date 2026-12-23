@@ -28,7 +28,7 @@ from evbt.execution.cores import Core, book_parts
 from evbt.ledger import CashLedger
 from evbt.protocols import Book, BookView, L2Broker, L2Context, L2Handler
 from evbt.synth import synth_book
-from tests.support.checks import assert_adds_up
+from tests.support.checks import assert_adds_up, fills_at_rows
 from tests.support.fake_l2 import FakeL2Broker, FakeL2Handler
 
 SECOND = 1_000_000
@@ -305,17 +305,7 @@ def quote(
 def test_the_accounts_add_up() -> None:
     _, result = quote(synth_book(Y, 0, 300, seed=1))
     assert result.trades.height > 100
-    # Fills are booked between two rows of the equity table, and belong to the later one.
-    rows = result.equity.select("ts", pl.col("ts").alias("row"))
-
-    def at_rows(table: pl.DataFrame) -> pl.DataFrame:
-        joined = table.join_asof(rows, on="ts", strategy="forward")
-        return joined.with_columns(ts=pl.col("row")).drop("row")
-
-    moved = msgspec.structs.replace(
-        result, trades=at_rows(result.trades), ledger=at_rows(result.ledger)
-    )
-    assert_adds_up(moved, 1_000_000)
+    assert_adds_up(fills_at_rows(result), 1_000_000)
 
 
 def test_an_hour_gives_the_same_bytes_twice() -> None:
