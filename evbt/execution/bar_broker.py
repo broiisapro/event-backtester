@@ -1,5 +1,6 @@
 """Fills orders from bars, with the costs a real order would have had."""
 
+import math
 from decimal import ROUND_DOWN, Context, Decimal
 
 from evbt.config import CostConfig, FixedSlippage
@@ -33,7 +34,8 @@ class BarBroker:
 
     With ``max_participation``, a symbol's orders share that part of a bar's volume, the
     lowest order id first, and what's left of an order waits for the next bar. A bar
-    without volume fills nothing.
+    in which nothing traded fills nothing. A volume of nan means that it isn't known: such
+    a bar fills orders like any other, but with ``max_participation`` it's an error.
 
     Fills carry their size as a float, which can't tell apart all sizes of more than 15
     digits. Such a part is cut to 15 digits, so an order of, say, 1234567890.1234567 units
@@ -100,9 +102,14 @@ class BarBroker:
 
     def _volume_limit(self, bar: Bar) -> Decimal | None:
         """Most that may trade in this bar, or None for no limit."""
-        if not bar.volume > 0:
-            return Decimal(0)
         share = self._costs.max_participation
+        if math.isnan(bar.volume) and share is not None:
+            raise ValueError(
+                f"max_participation is set, but the volume of {bar.symbol} in the bar that "
+                f"closes at {bar.ts_close} is not known"
+            )
+        if bar.volume <= 0:
+            return Decimal(0)
         if share is None:
             return None
         limit = _SIZES.multiply(_decimal(share), _decimal(bar.volume))
