@@ -20,7 +20,7 @@ from evbt.engine_l2 import replay_books
 from evbt.events import FillEvent, L2Event, OrderEvent, TradePrint
 from evbt.execution.l2_broker import BookBroker
 from evbt.ledger import CashLedger
-from evbt.protocols import BookView, L2Broker
+from evbt.protocols import BookView, L2Broker, L2Handler
 from evbt.runs import MANIFEST, open_books, read_manifest, read_tables
 from evbt.strategy.build import build_l2_strategy
 
@@ -88,8 +88,10 @@ class Replay(NamedTuple):
     middles: dict[str, Middles]
 
 
-def compare(folders: Sequence[Path]) -> list[Row]:
+def compare(folders: Sequence[Path], *, data: Path | None = None) -> list[Row]:
     """The runs in these folders, in the same order.
+
+    ``data`` is the folder of the recorded order books, if the runs used any.
 
     ``CompareError`` if one isn't on an order book, if they differ in anything but the way
     orders fill, or if a run doesn't come out the same again.
@@ -103,7 +105,7 @@ def compare(folders: Sequence[Path]) -> list[Row]:
             )
     rows = []
     for folder, config in zip(folders, configs, strict=True):
-        again = replay(config)
+        again = replay(config, data)
         if not again.trades.equals(read_tables(folder).trades):
             raise CompareError(
                 f"running {folder} again gives other trades: the code or the data has changed"
@@ -120,9 +122,9 @@ def compare(folders: Sequence[Path]) -> list[Row]:
     return rows
 
 
-def replay(config: L2RunConfig) -> Replay:
+def replay(config: L2RunConfig, data: Path | None = None) -> Replay:
     """Do a run once more, and keep every order it sent and every price it saw."""
-    handler = open_books(config)
+    handler = open_books(config, data)
     broker = _Recorder(
         BookBroker(config.execution, [handler.instrument(s) for s in handler.symbols()])
     )
@@ -137,7 +139,7 @@ def replay(config: L2RunConfig) -> Replay:
         mark_us=config.mark_ms * 1000,
     )
     equity, trades, _ = ledger.tables()
-    return Replay(trades, equity, broker.sent, _middles(config))
+    return Replay(trades, equity, broker.sent, _middles(open_books(config, data)))
 
 
 def fill_quality(
@@ -230,9 +232,8 @@ class _Recorder:
         return self._broker.on_event(event, book)
 
 
-def _middles(config: L2RunConfig) -> dict[str, Middles]:
-    """Every change of the middle, from the same messages. A side that's empty changes nothing."""
-    handler = open_books(config)
+def _middles(handler: L2Handler) -> dict[str, Middles]:
+    """Every change of the middle. A side that's empty changes nothing."""
     books = {symbol: L2Book() for symbol in handler.symbols()}
     found: dict[str, tuple[list[int], list[float]]] = {symbol: ([], []) for symbol in books}
     while (event := handler.next_event()) is not None:

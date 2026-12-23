@@ -171,7 +171,7 @@ uv run evbt run configs/obi_queue.yaml --out runs/queue
 uv run evbt compare runs/naive runs/queue
 ```
 
-Both use a made-up order book, so their numbers say nothing about a market. The runs may differ in how orders fill and in nothing else; otherwise they are refused.
+Both use a made-up order book, so their numbers say nothing about a market. [The table with all the fill settings](results/order-book-made-up.md) shows what the difference looks like. Runs on recorded order books need their data folder too: `--data data/l2`. The runs may differ in how orders fill and in nothing else; otherwise they are refused.
 
 | Row | How it is worked out |
 |---|---|
