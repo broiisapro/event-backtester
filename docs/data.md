@@ -55,10 +55,10 @@ The **data hash** is the SHA-256 of the manifest without the download times and 
 
 The data hash covers **the whole folder**, not only the files a run uses. Adding, removing or updating any price file in it, even one the run never reads, changes the hash, and repeating a run from its manifest then stops with "the prices have changed". A later download adds newer days, so it changes the hash too.
 
-So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. For the registered study, which ends on 1 December 2026:
+So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. The registered study closes its last positions at the open of 1 December 2026, so it needs that day's bar too. `--end` is the day after the last one fetched:
 
 ```sh
-uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --end 2026-12-01 --out data/study
+uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --end 2026-12-02 --out data/study
 uv run evbt data check --data data/study
 ```
 
@@ -100,7 +100,7 @@ print(handler.universe(handler.now), closes.height)
 
 A candle is `[time, low, high, open, close, volume]`: low and high come **before** open and close. `time` is the start of the period, so a daily bar runs from midnight to midnight UTC. Both were checked against the service on 22 December 2026.
 
-Coinbase has [Market Data Terms of Use](https://www.coinbase.com/legal/market_data). Read them before you use the data; this project doesn't redistribute it.
+Coinbase has [Market Data Terms of Use](https://www.coinbase.com/legal/market_data). Read them before you use the data. This project doesn't redistribute it, and publishes no figures or results computed from it.
 
 ### Tiingo, for US funds
 
@@ -117,7 +117,7 @@ This command has been tried against a made-up server, and against the real one o
 ## Known limits
 
 - **Only assets that still exist.** The four coins were picked today, knowing they lasted. Coins that died aren't in the data, so results on it look better than what could have been had at the time.
-- **Gaps stay gaps.** Coinbase sends no candle for a period without trades. On 22 December 2026 the daily files lacked 21 and 22 May 2016 (ETH), 20 August 2016 (LTC) and 16 to 19 November 2018 (BCH).
+- **Gaps stay gaps.** Coinbase sends no candle for some periods, and nothing is filled in. `evbt data check` lists them for your own files.
 - **One exchange.** Coinbase's prices and volumes are its own, not the whole market's.
 - **A candle is stored once.** One fetched moments after its period ended isn't asked for again, even if the exchange revises it. To start over, delete the file and fetch it.
 - **Exchange calendars are unknown.** For Tiingo files `check` skips weekends and gathers single missing weekdays, mostly holidays, on one line.
