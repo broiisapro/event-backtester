@@ -165,7 +165,7 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 - It corrects for the settings in the study file. It can't know about ideas that were tried and never written down.
 - Selling short costs nothing extra, and the size of an order doesn't move the price.
 - A position still open at the very last price is valued there. Closing it isn't charged.
-- An asset without a bar on the first day of a window is sold on its next bar, and the result still counts on that first day. The day's equity, and the money the next window starts with, then contain a price from a few days later. None of the gaps listed on the [price data page](data.md) touches a test part of the reference study.
+- An asset without a bar on the first day of a window is sold on its next bar, and the result still counts on that first day. The day's equity, and the money the next window starts with, then contain a price from a few days later. The files of the reference study are checked for such gaps before it is run.
 
 ## Sources
 
