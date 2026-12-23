@@ -29,12 +29,15 @@
 | `evbt/execution/bar_broker.py` | `BarBroker`: fills with spread, slippage, fees, delay and a volume limit |
 | `evbt/book/l2.py` | `L2Book`: one order book, kept up to date from an exchange's messages |
 | `evbt/execution/l2_broker.py` | `BookBroker`: fills on an order book, with a delay and a place in the queue |
+| `evbt/execution/cores.py` | `book_parts`: the order book and its broker, in Python or in C++ |
+| `evbt/execution/commands.py` | The `evbt bench` command, which times both |
 | `evbt/ledger.py` | `CashLedger`: exact accounts for long and short positions |
 | `evbt/eval/metrics.py` | Return, risk and trading figures, and the Sharpe ratio with its intervals |
 | `evbt/eval/dsr.py` | The deflated Sharpe ratio |
 | `evbt/eval/walkforward.py` | Chooses settings on each train part and tests them on the next |
 | `evbt/eval/costs.py` | The same study at other trading costs |
 | `evbt/eval/study.py` | A finished study on disk, and the numbers it's judged by |
+| `evbt/eval/compare.py` | Puts runs on order books side by side: how often they fill, and what the price does next |
 | `evbt/eval/commands.py` | The `evbt walkforward` command |
 | `evbt/report/verdict.py` | What a study's numbers allow anyone to say, by fixed rules |
 | `evbt/report/render.py` | Builds the report, one HTML file that works offline |
@@ -135,7 +138,7 @@ A bar could also be two events, one at its open and one at its close. Then a str
 
 ## The compiled part
 
-`uv sync` compiles the C++ files in `cpp/` into one module, `evbt._core`. It's almost empty so far, and nothing in a run uses it yet. Code asks for it with `compiled_part`.
+`uv sync` compiles the C++ files in `cpp/` into one module, `evbt._core`. It holds a second version of the order book and of the rules that fill orders on it. A run on an order book uses it with `core: cpp`, and gives the same tables as with `core: python`, byte for byte. How the two compare is on the [execution page](execution.md#the-same-in-c).
 
 Without a C++20 compiler the package installs all the same, only without that module. `evbt --version` then says so, and how to add it. When you work on the C++ files, set `EVBT_REQUIRE_COMPILED=1`: a file that doesn't compile is then an error, instead of a module that quietly isn't there. After a change in `cpp/`, `uv sync` builds it again.
 

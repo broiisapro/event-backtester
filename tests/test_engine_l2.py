@@ -3,6 +3,7 @@
 import hashlib
 from collections.abc import Callable, Mapping
 from decimal import Decimal
+from importlib.util import find_spec
 from typing import Any, NamedTuple
 
 import msgspec
@@ -23,9 +24,9 @@ from evbt.events import (
     Side,
     TradePrint,
 )
-from evbt.execution.l2_broker import BookBroker
+from evbt.execution.cores import Core, book_parts
 from evbt.ledger import CashLedger
-from evbt.protocols import BookView, L2Context, L2Handler
+from evbt.protocols import Book, BookView, L2Broker, L2Context, L2Handler
 from evbt.synth import synth_book
 from tests.support.checks import assert_adds_up
 from tests.support.fake_l2 import FakeL2Broker, FakeL2Handler
@@ -288,17 +289,15 @@ def quote(
     strategy: Quoter | None = None,
     handler: L2Handler | None = None,
     fills: NaiveFills | QueueFills | None = None,
+    core: Core = "python",
 ) -> tuple[Quoter, RunResult]:
     strategy, ledger = strategy or Quoter(), CashLedger(1_000_000)
-    replay_books(
-        handler or FakeL2Handler(events, [Y]),
-        FakeL2Broker([Y], delay_us=50_000)
-        if fills is None
-        else BookBroker(L2ExecutionConfig(fills=fills, delay_us=50_000), [Y]),
-        ledger,
-        strategy,
-        L2Book,
-    )
+    broker: L2Broker = FakeL2Broker([Y], delay_us=50_000)
+    new_book: Callable[[], Book] = L2Book
+    if fills is not None:
+        settings = L2ExecutionConfig(fills=fills, delay_us=50_000)
+        broker, new_book = book_parts(core, settings, [Y])
+    replay_books(handler or FakeL2Handler(events, [Y]), broker, ledger, strategy, new_book)
     equity, trades, book = ledger.tables()
     return strategy, RunResult(equity=equity, trades=trades, ledger=book, config_hash="")
 
@@ -348,11 +347,12 @@ def assert_the_past_stays_the_same(
     strategy: Callable[[list[L2Event]], Quoter] = lambda _: Quoter(),
     handler: Callable[[list[L2Event]], L2Handler] = lambda events: FakeL2Handler(events, [Y]),
     fills: NaiveFills | QueueFills | None = None,
+    core: Core = "python",
 ) -> None:
     before = synth_book(Y, 0, 120, seed=5)
     after = scrambled(before)
-    one, _ = quote(before, strategy(before), handler(before), fills)
-    other, _ = quote(after, strategy(after), handler(after), fills)
+    one, _ = quote(before, strategy(before), handler(before), fills, core)
+    other, _ = quote(after, strategy(after), handler(after), fills, core)
     assert one.decisions != other.decisions, "the change has to matter later on"
     assert len(past(one)) > 60
     assert past(one) == past(other)
@@ -365,6 +365,12 @@ def assert_the_past_stays_the_same(
 )
 def test_later_messages_change_no_earlier_decision(fills: NaiveFills | QueueFills | None) -> None:
     assert_the_past_stays_the_same(fills=fills)
+
+
+@pytest.mark.skipif(find_spec("evbt._core") is None, reason="installed without a C++ compiler")
+@pytest.mark.parametrize("fills", [NaiveFills(kind="naive"), QueueFills(kind="queue")])
+def test_the_same_holds_for_the_cpp_core(fills: NaiveFills | QueueFills) -> None:
+    assert_the_past_stays_the_same(fills=fills, core="cpp")
 
 
 class Peeker(Quoter):
