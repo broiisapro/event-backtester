@@ -335,6 +335,20 @@ class L2ExecutionConfig(_Settings):
     """For an order that traded on arrival. The spread is in its price already."""
 
 
+class ObiConfig(_Settings):
+    """Order-book imbalance: hold the side that has more waiting, for some seconds."""
+
+    name: Literal["obi"]
+    levels: int = Field(default=5, gt=0)
+    """How many price levels of each side are counted."""
+    threshold: float = Field(default=0.3, gt=0, le=1)
+    """The least imbalance that counts as a signal, from 0 to 1."""
+    horizon_s: float = Field(default=10.0, gt=0)
+    """Seconds a position is wanted after the last signal for it."""
+    size: float = Field(gt=0)
+    """Units held in one direction."""
+
+
 class L2RunConfig(_Settings):
     """One run on an order book. ``mode: book`` tells it apart from a run on bars."""
 
@@ -343,7 +357,7 @@ class L2RunConfig(_Settings):
     initial_cash: float = Field(default=1_000_000.0, gt=0)
     data: Annotated[SynthBookData | TardisData, Field(discriminator="kind")]
     execution: L2ExecutionConfig = L2ExecutionConfig()
-    strategy: CustomStrategyConfig
+    strategy: Annotated[ObiConfig | CustomStrategyConfig, Field(discriminator="name")]
     step_ms: int = Field(default=1000, gt=0)
     """Milliseconds between two calls of the strategy's ``on_bar``."""
     mark_ms: int = Field(default=1000, gt=0)
