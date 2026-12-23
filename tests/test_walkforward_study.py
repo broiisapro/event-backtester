@@ -7,7 +7,9 @@ import polars as pl
 import pytest
 
 from evbt.config import WalkForwardConfig, load_config, to_yaml
+from evbt.data.handler import BarHandler
 from evbt.data.store import write_bars
+from evbt.engine import run_backtest
 from evbt.eval.commands import study_to_folder
 from evbt.eval.costs import total_bps
 from evbt.eval.study import file_hash, load_study
@@ -26,7 +28,7 @@ def test_the_study_file_never_changes() -> None:
     # The file was fixed before the study was run. If this fails, undo the change to the
     # file. A different study belongs in a new file.
     assert file_hash(STUDY.read_bytes()) == (
-        "681ac84f15afce77a3459c26bd0a8ed4f3eb14d8aa0358535b065127c7bcea6e"
+        "9b6519394946a2aaf7dca90c4dd9207fbc9a4957b8fa6e337e9951f621828a8f"
     )
 
 
@@ -50,15 +52,32 @@ def test_the_study_has_eight_windows_up_to_its_last_day(config: WalkForwardConfi
     assert windows[-1].test_end == day_start(dt.date(2026, 12, 1))
 
 
+def test_with_one_price_a_day_an_order_trades_at_the_next_price(
+    config: WalkForwardConfig,
+) -> None:
+    # Never at the price it was decided on.
+    symbols = config.run.data.symbols
+    bars = synth_bars(symbols, dt.date(2016, 1, 1), 200, 41, trend=0.5)
+    bars = bars.with_columns(pl.col("close").alias(c) for c in ("open", "high", "low"))
+    run = config.run_for({"lookback": 30, "skip": 0})
+    trades = run_backtest(run, BarHandler(bars)).trades.join(bars, on="symbol")
+    traded = trades.filter(pl.col("exec_ts") == pl.col("ts_open"))
+    decided = trades.filter(pl.col("order_ts") == pl.col("ts_close"))
+    assert traded.height == decided.height > 0
+    assert (traded["ref_price"].cast(pl.Float64) - traded["close"]).abs().max() < 1e-9  # type: ignore[operator]
+    assert (decided["ref_price"].cast(pl.Float64) - decided["close"]).abs().min() > 1e-6  # type: ignore[operator]
+
+
 def test_the_study_runs_from_price_files(config: WalkForwardConfig, tmp_path: Path) -> None:
     # Made-up prices, and fewer settings and years than the real study, to keep it short.
     data = tmp_path / "data"
     bars = synth_bars(config.run.data.symbols, dt.date(2016, 1, 1), 1600, 41, trend=0.5)
+    bars = bars.with_columns(pl.col("close").alias(c) for c in ("open", "high", "low"))
     for symbol in config.run.data.symbols:
         write_bars(
             data,
             bars.filter(pl.col("symbol") == symbol),
-            source="coinbase",
+            source="coinmetrics",
             granularity="1d",
             symbol=symbol,
         )

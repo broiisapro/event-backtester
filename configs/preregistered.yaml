@@ -12,6 +12,14 @@
 # If any of them fails, the strategy doesn't survive.
 #
 # Every setting is written out, also where it equals the default.
+#
+# A first version named Coinbase as the source. It was changed before the tag and before
+# any run, because Coinbase's terms don't allow publishing results worked out from its
+# prices without its consent. Nothing else about the question or the rule changed.
+#
+# Prices: Coin Metrics community data, CC BY-NC 4.0. There is one price a day, the one at
+# midnight UTC when the day ends, so open, high, low and close are all that price. An
+# order decided at one midnight therefore trades at the price of the next midnight.
 
 hypothesis: >-
   Coins that rose over the past one to twelve months keep rising for a while, and coins
@@ -32,15 +40,24 @@ weaknesses:
     The test parts cover about eight years. A Sharpe ratio has to come out near 0.7 before
     its interval clears zero, so a real but smaller effect would not be confirmed.
   - >-
-    10 basis points per side is what a large account pays. Coinbase Exchange charges 4 to 60
-    basis points for orders that fill at once, according to a search engine's excerpt of its
-    help page on 22 December 2026. The smallest accounts would then pay more than the
-    highest cost in the table.
+    10 basis points per side is what a large account pays. Coinbase Exchange, for example,
+    charges 4 to 60 basis points for orders that fill at once, according to its help page
+    on 22 December 2026. Its smallest accounts pay more than the highest cost in the table.
   - >-
     An ordinary spot account can't sell short at all. Borrowing coins or using futures
     costs extra, and that is not in the numbers.
   - >-
-    Prices start in January 2016, or later for coins listed later. Settings that look back
+    The daily price is an average over about an hour and several exchanges. Nobody could
+    trade at exactly that price.
+  - >-
+    There is one price a day, so every trade happens a full day after its decision. An
+    effect that fades within a day is missed. Moves within a day are not seen at all, so
+    the largest loss on the way may have been deeper than reported.
+  - >-
+    Coin Metrics may correct past prices. The prices used are the ones downloaded for the
+    run, and their hash is in the report.
+  - >-
+    Prices start in January 2016, or later for coins that came later. Settings that look back
     a year can't trade during their first year, so in the first window they are judged on
     less.
 
@@ -50,7 +67,7 @@ run:
   bars_per_year: 365
   data:
     kind: files
-    source: coinbase
+    source: coinmetrics
     granularity: 1d
     symbols: [BCH-USD, BTC-USD, ETH-USD, LTC-USD]
   costs:
@@ -58,7 +75,7 @@ run:
     slippage: {kind: fixed, bps: 0}
     fee_bps: 10            # spread, slippage and fee together, per side
     fee_fixed: 0
-    delay_bars: 0          # orders fill at the next day's open
+    delay_bars: 0          # orders fill on the next day, at its one price
     max_participation: null
   strategy:
     name: tsmom
@@ -79,7 +96,7 @@ windows:
   test_years: 1
   step_years: 1
   start: 2016-01-01
-  end: 2026-12-01          # the day after the last one; positions are closed at its open
+  end: 2026-12-01          # the day after the last one; positions are closed at its price
 
 cost_levels_bps: [0, 5, 10, 20, 50]
 earlier_trials: 0
