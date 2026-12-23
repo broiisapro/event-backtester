@@ -225,7 +225,8 @@ def _cut(
             rows += block.count(b"\n")
         if not read:
             break
-    if not rows:
+    # A quiet market can go hours without a trade. A day can't start without a book.
+    if not rows and columns is COLUMNS["incremental_book_L2"]:
         raise FetchError(f"{name}: no rows before the hours end")
     return rows, digest.hexdigest()
 

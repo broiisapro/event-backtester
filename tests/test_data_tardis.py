@@ -263,7 +263,6 @@ def good_file(data_type: str = "trades") -> bytes:
         (good_file()[:-9], "cut short or damaged"),
         (b"not gzip at all", "cut short or damaged"),
         (gzip.compress(b""), "no data"),
-        (gzip.compress(csv("trades", [])), "no rows before"),
         (gzip.compress(b"a,b,c\n1,2,3\n"), "columns"),
         (gzip.compress(csv("trades", ["coinbase,BTC-USD,1,soon,7,buy,1,1"])), "local_timestamp"),
         (gzip.compress(csv("trades", ["coinbase,BTC-USD"])), "local_timestamp"),
@@ -279,6 +278,19 @@ def test_a_file_that_cannot_be_right_leaves_nothing_behind(
         fetch(tmp_path, server, "trades")
 
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+
+def test_an_hour_may_be_without_trades_but_not_without_a_book(tmp_path: Path) -> None:
+    server = Server()
+    server.files = {
+        data_type: gzip.compress(csv(data_type, [row(data_type, 2 * HOUR)]))
+        for data_type in l2_files.TYPES
+    }
+
+    assert fetch(tmp_path, server, "trades").rows == 0
+    assert stored(tmp_path, "trades") == csv("trades", [])
+    with pytest.raises(FetchError, match="no rows before"):
+        fetch(tmp_path, server, "incremental_book_L2")
 
 
 def test_the_hash_covers_the_two_files_of_one_day_and_nothing_else(tmp_path: Path) -> None:
