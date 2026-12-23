@@ -16,14 +16,17 @@
 | `evbt/risk/vol_target.py` | `vol_target_weights`: position sizes from volatility |
 | `evbt/strategy/obi.py` | `OrderBookImbalance`: leans to the heavier side of an order book |
 | `evbt/strategy/build.py` | `build_strategy`: from settings to a strategy |
-| `evbt/synth.py` | `synth_bars`: made-up prices from a seed |
+| `evbt/synth.py` | `synth_bars` and `synth_book`: made-up prices and order books from a seed |
 | `evbt/data/store.py` | Price files, with a manifest that has a checksum for each |
 | `evbt/data/handler.py` | `BarHandler`, the `DataHandler` that can't show the future |
 | `evbt/data/fetch_coinbase.py` | Downloads daily and hourly prices from Coinbase |
+| `evbt/data/fetch_coinmetrics.py` | Downloads daily prices from Coin Metrics, one price a day and no volume |
 | `evbt/data/fetch_tiingo.py` | Downloads daily prices of US funds and shares from Tiingo. The free plan doesn't allow it, see [the terms](data.md#sources-and-their-terms) |
 | `evbt/data/checks.py` | Looks for what's broken or odd in a data folder |
 | `evbt/data/commands.py` | The `evbt data` commands |
 | `evbt/execution/bar_broker.py` | `BarBroker`: fills with spread, slippage, fees, delay and a volume limit |
+| `evbt/book/l2.py` | `L2Book`: one order book, kept up to date from an exchange's messages |
+| `evbt/execution/l2_broker.py` | `BookBroker`: fills on an order book, with a delay and a place in the queue |
 | `evbt/ledger.py` | `CashLedger`: exact accounts for long and short positions |
 | `evbt/eval/metrics.py` | Return, risk and trading figures, and the Sharpe ratio with its intervals |
 | `evbt/eval/dsr.py` | The deflated Sharpe ratio |
