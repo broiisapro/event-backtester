@@ -10,6 +10,8 @@ import pytest
 from typer.testing import CliRunner
 
 from evbt.cli import build_app
+from evbt.data import store, volume
+from evbt.synth import synth_bars
 from tests.test_data_l2 import DAY, save, snapshot
 
 ROOT = Path(__file__).parent.parent
@@ -45,6 +47,22 @@ def test_the_order_book_example_runs(tmp_path: Path, monkeypatch: pytest.MonkeyP
     exec(python_example("TardisBookHandler"), found)
 
     assert found["handler"].now is not None
+
+
+def test_the_dollar_volume_example_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Made-up files where the two download commands on the page would put real ones.
+    bars = synth_bars(["BTC-USD"], dt.date(2016, 1, 1), days=40, seed=1)
+    folder = tmp_path / "data" / "study"
+    store.write_bars(folder, bars, source="coinmetrics", granularity="1d", symbol="BTC-USD")
+    volume.write(folder, volume.from_bars(bars), source="coinmetrics", symbol="BTC-USD")
+    monkeypatch.chdir(tmp_path)
+
+    exec(python_example("DollarVolume"), {})
+
+    expected = sum(volume.from_bars(bars)["volume_usd"][:30]) / 30
+    assert float(capsys.readouterr().out) == pytest.approx(expected)
 
 
 def test_the_commands_that_need_no_network_run(

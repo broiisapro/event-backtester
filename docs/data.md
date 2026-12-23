@@ -161,9 +161,10 @@ print(handler.universe(handler.now), closes.height)
 | `evbt/data/__init__.py` | The package |
 | `evbt/data/store.py` | `write_bars`, `read_bars`, `read_manifest`, `data_hash` and the rules a table must pass |
 | `evbt/data/handler.py` | `BarHandler` |
+| `evbt/data/volume.py` | `DollarVolume`, and the volume files with their manifest and hash |
 | `evbt/data/fetch_coinbase.py` | The Coinbase download |
 | `evbt/data/fetch_tiingo.py` | The Tiingo download |
-| `evbt/data/fetch_coinmetrics.py` | The Coin Metrics download |
+| `evbt/data/fetch_coinmetrics.py` | The Coin Metrics downloads, of prices and of dollar volume |
 | `evbt/data/fetch_tardis.py` | The Tardis download |
 | `evbt/data/l2_files.py` | Where recorded order books are kept, their manifest and their hash |
 | `evbt/data/l2_handler.py` | `TardisBookHandler` |
@@ -187,11 +188,49 @@ uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --
 This reads `PriceUSD` from Coin Metrics' community API, which needs no key. It asks at most 10 times in 6 seconds and takes `--end` like the Coinbase download. Each run replaces the whole file, so corrections to past prices arrive with it. If the answer has fewer bars than the file, the file is kept.
 
 - **One price a day.** `open`, `high`, `low` and `close` are all the price at the end of the day. A bar can't show what happened within the day, and an order decided at one midnight trades at the price of the next. A run records such a fill at the bar's opening time, but the price is the one from the bar's end, a day later.
-- **No volume.** It is `NaN`. Anything that limits or prices an order by volume needs another source.
+- **No volume with the price.** It is `NaN`, so `max_participation` can't be used with these prices. A cost that depends on volume can use [dollar volume](#dollar-volume), downloaded on its own.
 - **What the price is.** Coin Metrics computes it from trades on several exchanges over 61 one-minute intervals ([methodology](https://kb.talostrading.com/coinmetrics/coin-metrics-prices/methodologies/coin-metrics-prices-methodology.md), [PriceUSD](https://kb.talostrading.com/coinmetrics/network-data/network-data-overview/market/price.md)). Nobody can trade at exactly that price.
 - **When it is known.** The last of those intervals is the minute after midnight, and publication can take five minutes. A bar ends at midnight, so its price shows up that much early. Nothing can gain from it, since the next trade is a day later. A day is stored once it is five minutes old.
 
 **Licence:** the community data is under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): no commercial use, and credit is required. Where you show anything computed from it, write "Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0" and say what you changed. That wording is this project's own; we found none that Coin Metrics prescribes. We found no other terms for this data on 22 December 2026, so check for yourself. None of the data is in this repository.
+
+### Dollar volume
+
+```sh
+uv run evbt data fetch coinmetrics-volume --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --end 2026-12-02 --out data/study
+```
+
+This reads `volume_reported_spot_usd_1d` from the same API, under the same licence and with the same credit: in Coin Metrics' words, "The sum of all reported volume from spot markets in units of U.S. dollars" ([volume metrics](https://kb.talostrading.com/coinmetrics/market-data/market-data-overview/volume-metrics), read on 22 December 2026).
+
+- **It can be inflated.** It is what exchanges say they traded, and the same page calls fake and inflated volume a persistent problem. Coin Metrics' stricter figure, from exchanges it trusts, wasn't in the free data. An impact cost worked out from reported volume is therefore likely to be too low.
+- **A day is midnight to midnight UTC.** The source stamps a figure with the start of its day. A run can use it from the end of that day, though in reality it is published some time later and may still be corrected a little. It serves to price a trade's cost, not to decide on one.
+- **The download waits a day.** A day is stored once it ended 24 hours ago. Each run replaces the whole file, and keeps the old one if the answer has fewer days.
+- **On 22 December 2026** no day was missing between 1 January 2016 (Bitcoin Cash: 28 July 2017) and 1 December 2026.
+
+The files are at `volume/<source>/<symbol>.parquet`, with the columns `symbol`, `ts_open`, `ts_close` and `volume_usd`. They have their own manifest, `volume/manifest.json`, so adding them to a study's folder leaves its prices and their data hash as they were. `volume.data_hash` gives the volumes' own hash.
+
+`DollarVolume(table, handler).average(symbol, days, asof)` is the mean over the last `days` calendar days that had ended by `asof`. A day ends at the next midnight.
+
+```python
+from pathlib import Path
+
+from evbt.data.handler import BarHandler
+from evbt.data.volume import DollarVolume
+
+handler = BarHandler.from_store(
+    Path("data/study"), source="coinmetrics", granularity="1d", symbols=["BTC-USD"]
+)
+volumes = DollarVolume.from_store(
+    Path("data/study"), handler, source="coinmetrics", symbols=["BTC-USD"]
+)
+for _ in range(30):
+    event = handler.next_event()
+print(volumes.average("BTC-USD", 30, event.ts))
+```
+
+- `asof` can't be later than the last event the handler handed out: `LookaheadError`.
+- It never makes a number up. `VolumeError` says so if the volumes don't go back `days` days, or if the figure of any one of those days isn't known. Zero means nothing traded.
+- For prices that have a volume of their own, such as made-up ones, `volume.from_bars(bars)` makes the table: each daily bar's volume at its closing price.
 
 ### Tardis, recorded order books
 
@@ -222,7 +261,8 @@ This command has been tried against a made-up server, and against the real one o
 - **Gaps stay gaps.** Coinbase sends no candle for some periods, and nothing is filled in. `evbt data check` lists them for your own files.
 - **One exchange.** Coinbase's prices and volumes are its own, not the whole market's.
 - **A candle is stored once.** One fetched moments after its period ended isn't asked for again, even if the exchange revises it. To start over, delete the file and fetch it.
-- **Coin Metrics prices can change.** A later download may correct past days, and so change the data hash.
+- **Coin Metrics figures can change.** A later download may correct past days, and so change the hash.
+- **Reported volume.** The only dollar volume here is what exchanges report, and [it can be inflated](#dollar-volume).
 - **Exchange calendars are unknown.** For Tiingo files `check` skips weekends and gathers single missing weekdays, mostly holidays, on one line.
 - **One day of one market at a time** for recorded books, and only first days of months without a key. A few days can't show how often a strategy works.
 - **A recording has gaps.** Messages can be late or lost, and the book then drops price levels that cross. Nothing marks where that happened.
