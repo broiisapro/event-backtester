@@ -29,6 +29,10 @@ _TABLES = {
 }
 
 
+STUDY_FILE = "study.yaml"
+"""The study's own settings, copied into its folder."""
+
+
 class StudyManifest(BaseModel):
     """``manifest.json``: what is needed to repeat the study and get the same tables.
 
@@ -88,7 +92,7 @@ def save_study(
     (folder / MANIFEST).unlink(missing_ok=True)
     for name, table in tables.items():
         table.write_parquet(folder / f"{name}.parquet")
-    (folder / "study.yaml").write_bytes(study_file)
+    (folder / STUDY_FILE).write_bytes(study_file)
     (folder / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
 
@@ -98,10 +102,10 @@ def load_study(folder: Path) -> SavedStudy:
     ``ValueError`` if the study file isn't the one the manifest was written for, and
     ``SchemaError`` for a table that doesn't fit.
     """
-    text = (folder / "study.yaml").read_bytes()
+    text = (folder / STUDY_FILE).read_bytes()
     manifest = StudyManifest.model_validate_json((folder / MANIFEST).read_bytes())
     if file_hash(text) != manifest.study_sha256:
-        raise ValueError(f"{folder / 'study.yaml'} was changed after the study was run")
+        raise ValueError(f"{folder / STUDY_FILE} was changed after the study was run")
     tables = {name: pl.read_parquet(folder / f"{name}.parquet") for name in _TABLES}
     for name in ("equity", "trades"):
         check_table(tables[name], _TABLES[name])

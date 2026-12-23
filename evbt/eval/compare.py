@@ -16,7 +16,9 @@ from numpy.typing import NDArray
 
 from evbt.book.l2 import L2Book
 from evbt.config import L2RunConfig, QueueFills
+from evbt.data.l2_handler import TardisBookHandler
 from evbt.engine_l2 import replay_books
+from evbt.eval.study import STUDY_FILE
 from evbt.events import FillEvent, L2Event, OrderEvent, TradePrint
 from evbt.execution.l2_broker import BookBroker
 from evbt.ledger import CashLedger
@@ -80,12 +82,13 @@ class Row:
 
 
 class Replay(NamedTuple):
-    """``sent`` has the units of every order by its id."""
+    """``sent`` has the units of every order by its id. ``data_hash`` is None for made-up books."""
 
     trades: pl.DataFrame
     equity: pl.DataFrame
     sent: dict[int, float]
     middles: dict[str, Middles]
+    data_hash: str | None
 
 
 def compare(folders: Sequence[Path], *, data: Path | None = None) -> list[Row]:
@@ -96,7 +99,8 @@ def compare(folders: Sequence[Path], *, data: Path | None = None) -> list[Row]:
     ``CompareError`` if one isn't on an order book, if they differ in anything but the way
     orders fill, or if a run doesn't come out the same again.
     """
-    configs = [_book_config(folder) for folder in folders]
+    runs = [_book_run(folder) for folder in folders]
+    configs = [config for config, _ in runs]
     for folder, config in zip(folders[1:], configs[1:], strict=True):
         if differences := _differences(configs[0], config):
             raise CompareError(
@@ -104,12 +108,22 @@ def compare(folders: Sequence[Path], *, data: Path | None = None) -> list[Row]:
                 + ", ".join(differences)
             )
     rows = []
-    for folder, config in zip(folders, configs, strict=True):
+    for folder, (config, data_hash) in zip(folders, runs, strict=True):
         again = replay(config, data)
-        if not again.trades.equals(read_tables(folder).trades):
-            raise CompareError(
-                f"running {folder} again gives other trades: the code or the data has changed"
-            )
+        # The hash comes first: a change after the last fill can leave both tables alone and
+        # still move the prices that fills are compared with.
+        if again.data_hash != data_hash:
+            raise CompareError(f"{folder} was run on other data than the data folder has now")
+        saved = read_tables(folder)
+        for name, now, then in (
+            ("trades", again.trades, saved.trades),
+            ("equity", again.equity, saved.equity),
+        ):
+            if not now.equals(then):
+                raise CompareError(
+                    f"running {folder} again gives other {name}: the code has changed, or a file "
+                    "in the folder"
+                )
         rows.append(
             Row(
                 name=fills_name(config),
@@ -123,7 +137,10 @@ def compare(folders: Sequence[Path], *, data: Path | None = None) -> list[Row]:
 
 
 def replay(config: L2RunConfig, data: Path | None = None) -> Replay:
-    """Do a run once more, and keep every order it sent and every price it saw."""
+    """Do a run once more, and keep every order it sent and every price it saw.
+
+    Always with the Python core: the other one gives the same tables.
+    """
     handler = open_books(config, data)
     broker = _Recorder(
         BookBroker(config.execution, [handler.instrument(s) for s in handler.symbols()])
@@ -139,7 +156,13 @@ def replay(config: L2RunConfig, data: Path | None = None) -> Replay:
         mark_us=config.mark_ms * 1000,
     )
     equity, trades, _ = ledger.tables()
-    return Replay(trades, equity, broker.sent, _middles(open_books(config, data)))
+    return Replay(
+        trades,
+        equity,
+        broker.sent,
+        _middles(open_books(config, data)),
+        handler.data_hash if isinstance(handler, TardisBookHandler) else None,
+    )
 
 
 def fill_quality(
@@ -269,15 +292,22 @@ def _average(values: FloatArray, weight: FloatArray) -> float | None:
     return float(np.average(values[known], weights=weight[known])) * 10_000
 
 
-def _book_config(folder: Path) -> L2RunConfig:
-    config = read_manifest(folder / MANIFEST).config
-    if not isinstance(config, L2RunConfig):
-        raise CompareError(f"{folder} isn't a run on an order book")
-    return config
+def _book_run(folder: Path) -> tuple[L2RunConfig, str | None]:
+    """The settings of a run, and the hash of the recorded data it read."""
+    refusal = CompareError(f"{folder} isn't a run on an order book")
+    if (folder / STUDY_FILE).exists():  # A study's manifest isn't a run's.
+        raise refusal
+    manifest = read_manifest(folder / MANIFEST)
+    if not isinstance(manifest.config, L2RunConfig):
+        raise refusal
+    return manifest.config, manifest.data_manifest_hash
 
 
 def _differences(one: L2RunConfig, other: L2RunConfig) -> list[str]:
-    """The settings that differ, apart from ``execution.fills``."""
+    """The settings that differ, apart from ``execution.fills``.
+
+    ``core`` doesn't count: both cores give the same tables.
+    """
 
     def flat(value: object, name: str = "") -> dict[str, object]:
         if not isinstance(value, dict):
@@ -288,5 +318,5 @@ def _differences(one: L2RunConfig, other: L2RunConfig) -> list[str]:
         return found
 
     a, b = (flat(c.model_dump(mode="json")) for c in (one, other))
-    names = [n for n in a | b if not n.startswith("execution.fills.")]
+    names = [n for n in a | b if n != "core" and not n.startswith("execution.fills.")]
     return [n for n in names if a.get(n) != b.get(n)]
