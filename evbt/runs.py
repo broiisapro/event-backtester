@@ -14,13 +14,15 @@ import polars as pl
 
 import evbt
 from evbt import schemas
-from evbt.config import ConfigError, FileData, RunConfig, config_hash
+from evbt.config import ConfigError, FileData, L2RunConfig, RunConfig, TardisData, config_hash
 from evbt.data import store
 from evbt.data.handler import BarHandler
 from evbt.engine import RunResult, run_backtest
-from evbt.protocols import DataHandler
+from evbt.engine_l2 import run_books
+from evbt.events import Instrument
+from evbt.protocols import DataHandler, L2Handler
 from evbt.schemas import RunManifest
-from evbt.synth import synth_bars
+from evbt.synth import SynthBookHandler, day_start, synth_bars, synth_book
 
 MANIFEST = "manifest.json"
 _SCHEMAS = {"equity": schemas.EQUITY, "trades": schemas.TRADES, "ledger": schemas.LEDGER}
@@ -74,8 +76,26 @@ def open_prices(config: RunConfig, data: Path | None = None) -> Prices:
     return Prices(bars, None)
 
 
+def open_books(config: L2RunConfig) -> L2Handler:
+    """A fresh handler for the order books a config asks for, for one run."""
+    wanted = config.data
+    if isinstance(wanted, TardisData):
+        raise ConfigError("recorded order books can't be read yet, only made-up ones")
+    instrument = Instrument(
+        symbol=wanted.symbol, tick_size=wanted.tick_size, lot_size=wanted.lot_size
+    )
+    events = synth_book(
+        instrument,
+        day_start(wanted.date),
+        wanted.seconds,
+        config.seed,
+        messages_per_second=wanted.messages_per_second,
+    )
+    return SynthBookHandler(instrument, events)
+
+
 def run_to_folder(
-    config: RunConfig,
+    config: RunConfig | L2RunConfig,
     folder: Path,
     *,
     data: Path | None = None,
@@ -85,19 +105,29 @@ def run_to_folder(
 ) -> RunResult:
     """Run, then write the three tables and ``manifest.json``.
 
-    The bounds are those of ``run_backtest``. Nothing is written if the run fails, and
+    The bounds are those of ``run_backtest``. A run on order books has none:
+    ``ConfigError`` if one is given. Nothing is written if the run fails, and
     the manifest comes last, so a folder with a manifest has all its tables. With
     ``expected_data_hash``, other data than that raises ``StoreError``.
     """
-    prices = open_prices(config, data)
-    if expected_data_hash is not None and prices.data_hash != expected_data_hash:
-        raise store.StoreError(
-            f"the prices have changed: their hash is {prices.data_hash}, not {expected_data_hash}"
-        )
-    result = run_backtest(config, prices.handler(), start=start, end=end)
+    data_hash = None
+    if isinstance(config, L2RunConfig):
+        if start is not None or end is not None:
+            raise ConfigError(
+                "a run on order books has no start or end; its data settings say when"
+            )
+        result = run_books(config, open_books(config))
+    else:
+        prices = open_prices(config, data)
+        data_hash = prices.data_hash
+        if expected_data_hash is not None and data_hash != expected_data_hash:
+            raise store.StoreError(
+                f"the prices have changed: their hash is {data_hash}, not {expected_data_hash}"
+            )
+        result = run_backtest(config, prices.handler(), start=start, end=end)
     (folder / MANIFEST).unlink(missing_ok=True)
     write_tables(result, folder)
-    manifest = describe_run(config, prices.data_hash, start=start, end=end)
+    manifest = describe_run(config, data_hash, start=start, end=end)
     (folder / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
     return result
 
@@ -161,7 +191,11 @@ def package_versions() -> dict[str, str]:
 
 
 def describe_run(
-    config: RunConfig, data_hash: str | None, *, start: int | None = None, end: int | None = None
+    config: RunConfig | L2RunConfig,
+    data_hash: str | None,
+    *,
+    start: int | None = None,
+    end: int | None = None,
 ) -> RunManifest:
     """The manifest of a run made now, with this code.
 

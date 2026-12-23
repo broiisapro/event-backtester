@@ -11,6 +11,7 @@ import pytest
 
 from evbt.book.l2 import L2Book
 from evbt.clock import ClockError
+from evbt.config import L2ExecutionConfig, NaiveFills, QueueFills
 from evbt.engine import OpenOrder, RunResult
 from evbt.engine_l2 import replay_books
 from evbt.events import (
@@ -22,6 +23,7 @@ from evbt.events import (
     Side,
     TradePrint,
 )
+from evbt.execution.l2_broker import BookBroker
 from evbt.ledger import CashLedger
 from evbt.protocols import BookView, L2Context, L2Handler
 from evbt.synth import synth_book
@@ -282,12 +284,17 @@ class Quoter:
 
 
 def quote(
-    events: list[L2Event], strategy: Quoter | None = None, handler: L2Handler | None = None
+    events: list[L2Event],
+    strategy: Quoter | None = None,
+    handler: L2Handler | None = None,
+    fills: NaiveFills | QueueFills | None = None,
 ) -> tuple[Quoter, RunResult]:
     strategy, ledger = strategy or Quoter(), CashLedger(1_000_000)
     replay_books(
         handler or FakeL2Handler(events, [Y]),
-        FakeL2Broker([Y], delay_us=50_000),
+        FakeL2Broker([Y], delay_us=50_000)
+        if fills is None
+        else BookBroker(L2ExecutionConfig(fills=fills, delay_us=50_000), [Y]),
         ledger,
         strategy,
         L2Book,
@@ -340,18 +347,24 @@ def past(strategy: Quoter) -> list[tuple[int, str]]:
 def assert_the_past_stays_the_same(
     strategy: Callable[[list[L2Event]], Quoter] = lambda _: Quoter(),
     handler: Callable[[list[L2Event]], L2Handler] = lambda events: FakeL2Handler(events, [Y]),
+    fills: NaiveFills | QueueFills | None = None,
 ) -> None:
     before = synth_book(Y, 0, 120, seed=5)
     after = scrambled(before)
-    one, _ = quote(before, strategy(before), handler(before))
-    other, _ = quote(after, strategy(after), handler(after))
+    one, _ = quote(before, strategy(before), handler(before), fills)
+    other, _ = quote(after, strategy(after), handler(after), fills)
     assert one.decisions != other.decisions, "the change has to matter later on"
     assert len(past(one)) > 60
     assert past(one) == past(other)
 
 
-def test_later_messages_change_no_earlier_decision() -> None:
-    assert_the_past_stays_the_same()
+@pytest.mark.parametrize(
+    "fills",
+    [None, NaiveFills(kind="naive"), QueueFills(kind="queue")],
+    ids=["fake", "naive", "queue"],
+)
+def test_later_messages_change_no_earlier_decision(fills: NaiveFills | QueueFills | None) -> None:
+    assert_the_past_stays_the_same(fills=fills)
 
 
 class Peeker(Quoter):

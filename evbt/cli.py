@@ -15,7 +15,7 @@ import polars as pl
 import typer
 
 from evbt import __version__
-from evbt.config import ConfigError, RunConfig, load_config
+from evbt.config import ConfigError, load_run
 from evbt.data.store import StoreError
 from evbt.runs import read_manifest, run_to_folder
 from evbt.synth import day_start
@@ -91,7 +91,7 @@ def _run(
             config, first, last = earlier.config, earlier.start, earlier.end
             expected = earlier.data_manifest_hash
         else:
-            config = load_config(settings, RunConfig)
+            config = load_run(settings)
         result = run_to_folder(
             config, out, data=data, start=first, end=last, expected_data_hash=expected
         )

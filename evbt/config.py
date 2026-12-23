@@ -399,6 +399,17 @@ def load_config[M: BaseModel](path: Path, model: type[M]) -> M:
         raise ConfigError(f"{path}: {error}") from error
 
 
+def load_run(path: Path) -> RunConfig | L2RunConfig:
+    """Read a run's settings from a YAML file: on order books if they have a ``mode``."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        values = yaml.load(text, _Loader)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ConfigError) as error:
+        raise ConfigError(f"{path}: {error}") from error
+    has_mode = isinstance(values, dict) and "mode" in values
+    return load_config(path, L2RunConfig) if has_mode else load_config(path, RunConfig)
+
+
 def to_yaml(config: BaseModel) -> str:
     """Settings as YAML with every default written out. Reading it back gives an equal model."""
     return yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
