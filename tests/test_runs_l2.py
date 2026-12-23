@@ -1,5 +1,7 @@
 """Runs on order books from settings to files, with the real broker and ledger."""
 
+import json
+from decimal import Decimal
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
@@ -13,9 +15,13 @@ import evbt
 from evbt import engine_l2
 from evbt.cli import build_app
 from evbt.config import ConfigError, L2RunConfig, RunConfig, load_run
+from evbt.data import l2_files
 from evbt.engine_l2 import run_books
+from evbt.events import Instrument, TradePrint
 from evbt.execution.cores import Core, book_parts
 from evbt.runs import open_books, read_manifest, read_tables, run_to_folder
+from evbt.synth import synth_book
+from tests.test_data_l2 import DAY, EXCHANGE, MIDNIGHT, as_row, save
 
 ROOT = Path(__file__).parents[1]
 CONFIGS = [ROOT / "configs/obi_naive.yaml", ROOT / "configs/obi_queue.yaml"]
@@ -82,18 +88,13 @@ def test_the_mode_decides_which_settings_a_file_has(tmp_path: Path) -> None:
         load_run(wrong)
 
 
-def test_bounds_and_recorded_books_are_refused_with_a_reason(tmp_path: Path) -> None:
+def test_bounds_are_refused_with_a_reason(tmp_path: Path) -> None:
     config = load(CONFIGS[0])
     with pytest.raises(ConfigError, match="no start or end"):
         run_to_folder(config, tmp_path / "out", start=0)
     code, output = run_evbt("run", CONFIGS[0], "--start", "2024-01-01", "--out", tmp_path / "out")
     assert code == 2
     assert "no start or end" in output
-    recorded = config.model_dump(mode="json") | {
-        "data": {"kind": "tardis", "exchange": "x", "symbol": "BTC-USD", "date": "2024-01-01"}
-    }
-    with pytest.raises(ConfigError, match="can't be read yet"):
-        open_books(L2RunConfig.model_validate(recorded))
     assert not (tmp_path / "out").exists()
 
 
@@ -138,3 +139,60 @@ def test_without_the_compiled_part_only_the_cpp_core_stops(
     assert not (tmp_path / "out").exists()
     assert load(CONFIGS[0]).core == "python", "the default needs no compiler"
     assert run_evbt("run", CONFIGS[0], "--out", tmp_path / "out")[0] == 0
+
+
+def record(folder: Path, seconds: int, hours: int = 1) -> None:
+    """A made-up book, in files like those of a recorded one."""
+    coin = Instrument(symbol="BTCUSD", tick_size=Decimal("0.01"), lot_size=Decimal("1e-8"))
+    book, trades = [], []
+    for event in synth_book(coin, MIDNIGHT, seconds, seed=1, messages_per_second=5):
+        (trades if isinstance(event, TradePrint) else book).extend(as_row(event, coin))
+    save(folder, book, trades, hours=hours)
+
+
+def recorded(path: Path, folder: Path, **more: object) -> Path:
+    """The settings of an example, for the files of ``record``."""
+    files = {"kind": "tardis", "exchange": EXCHANGE, "symbol": "BTCUSD", "date": str(DAY)}
+    settings = load(path).model_dump(mode="json") | {"data": files} | more
+    target = folder / "recorded.yaml"
+    target.write_text(json.dumps(settings))
+    return target
+
+
+@pytest.mark.parametrize("path", CONFIGS, ids=["naive", "queue"])
+def test_a_recorded_book_runs_and_repeats_from_its_manifest(path: Path, tmp_path: Path) -> None:
+    files, settings = tmp_path / "files", recorded(path, tmp_path)
+    record(files, 900)
+    code, output = run_evbt("run", settings, "--data", files, "--out", tmp_path / "one")
+    assert code == 0, output
+    assert read_tables(tmp_path / "one").trades.height > 20
+    manifest = read_manifest(tmp_path / "one/manifest.json")
+    assert manifest.config == load(settings)
+    assert manifest.data_manifest_hash == l2_files.data_hash(
+        files, exchange=EXCHANGE, symbol="BTCUSD", date=DAY
+    )
+
+    again = ("run", tmp_path / "one/manifest.json", "--data", files, "--out", tmp_path / "again")
+    assert run_evbt(*again)[0] == 0
+    for table in ("equity", "trades", "ledger"):
+        a, b = ((tmp_path / n / f"{table}.parquet").read_bytes() for n in ("one", "again"))
+        assert a == b, table
+
+    record(files, 1000, hours=2)
+    code, output = run_evbt(*again[:-1], tmp_path / "changed")
+    assert code == 1
+    assert "have changed" in output
+    assert not (tmp_path / "changed").exists()
+
+
+def test_without_its_files_a_recorded_book_says_what_is_missing(tmp_path: Path) -> None:
+    settings, out = recorded(CONFIGS[0], tmp_path), tmp_path / "out"
+    code, output = run_evbt("run", settings, "--out", out)
+    assert (code, output.strip()) == (
+        2,
+        "Error: these settings read a recorded order book, so a data folder is needed",
+    )
+    code, output = run_evbt("run", settings, "--data", tmp_path / "empty", "--out", out)
+    assert code == 1
+    assert "evbt data fetch tardis" in output
+    assert not out.exists()

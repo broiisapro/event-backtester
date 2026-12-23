@@ -24,6 +24,9 @@
 | `evbt/data/fetch_coinbase.py` | Downloads daily and hourly prices from Coinbase |
 | `evbt/data/fetch_coinmetrics.py` | Downloads daily prices from Coin Metrics, one price a day and no volume |
 | `evbt/data/fetch_tiingo.py` | Downloads daily prices of US funds and shares from Tiingo. The free plan doesn't allow it, see [the terms](data.md#sources-and-their-terms) |
+| `evbt/data/fetch_tardis.py` | Downloads recorded order books and trades from Tardis |
+| `evbt/data/l2_files.py` | Where recorded order books are kept, with their manifest and hash |
+| `evbt/data/l2_handler.py` | `TardisBookHandler`: hands a recorded order book to a run, message by message |
 | `evbt/data/checks.py` | Looks for what's broken or odd in a data folder |
 | `evbt/data/commands.py` | The `evbt data` commands |
 | `evbt/execution/bar_broker.py` | `BarBroker`: fills with spread, slippage, fees, delay and a volume limit |

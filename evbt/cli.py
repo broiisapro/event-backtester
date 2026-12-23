@@ -69,7 +69,7 @@ def _run(
     ],
     out: Annotated[Path, typer.Option(help="Folder for the tables and the manifest.")],
     data: Annotated[
-        Path | None, typer.Option(help="Folder with the price files, if the settings use any.")
+        Path | None, typer.Option(help="Folder with the downloaded files, if the settings use any.")
     ] = None,
     start: Annotated[
         dt.datetime | None, typer.Option(formats=["%Y-%m-%d"], help="First day to trade, UTC.")
