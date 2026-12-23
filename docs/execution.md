@@ -1,6 +1,6 @@
 # Execution and accounts
 
-How an order becomes a fill, what it costs, and how the account keeps track. `evbt/execution/bar_broker.py` does the first two and `evbt/ledger.py` the last. [Architecture](architecture.md) has the order of steps at one moment.
+How an order becomes a fill, what it costs, and how the account keeps track. With bars, `evbt/execution/bar_broker.py` does the first two; with an order book, `evbt/execution/l2_broker.py` does. `evbt/ledger.py` does the last. [Architecture](architecture.md) has the order of steps at one moment.
 
 ## When an order fills
 
@@ -105,6 +105,56 @@ The gain on the short part is 8.23391065 × (3463.7709 - 3417.3531) = **382.20**
 - `best`, `levels` and `size_at` read it. `levels(side, n)` goes from the best price outwards.
 - **A crossed book is repaired.** A bid at or above an ask can't last, because the two would have traded. If a change leads to that, the newer level stays and the older levels it crosses on the other side are dropped. `dropped_levels` counts them, so a stream with many gaps shows. A snapshot that is crossed in itself raises an error.
 
+## Orders in the order book
+
+`evbt/execution/l2_broker.py` has `BookBroker`, which fills orders from the events of an order book. Its settings are in `L2ExecutionConfig`.
+
+**On arrival.** Orders and cancellations take `delay_us` microseconds to reach the exchange, and arrive after everything the market did up to and including that time. An order that crosses the book trades level by level at the prices waiting there, up to its limit, and pays `taker_fee_bps`. Two of our orders can't take the same lots: what one took stays gone until the exchange next reports that level. What's left of a limit order joins the book. What's left of a market order takes from the book again after the next event.
+
+**Waiting.** An order in the book pays `maker_fee_bps` when it fills, and only a printed trade at its limit or beyond can fill it. How much depends on `fills`:
+
+- `naive`: the first such trade fills all of it, as if nobody else were waiting. It's there for comparison.
+- `queue`: the order has a place in the queue.
+    1. It starts behind everything the book shows at its price.
+    2. Trades at its price first use up what's ahead. Only the rest of a trade reaches it, and never more than the trade's size, all of our orders together.
+    3. New orders go behind it.
+    4. If a level shrinks by more than was traded there, the rest was cancelled. The data doesn't say whose orders those were, so `cancels_ahead` sets the share that was ahead: `0` is the most careful, `1` the most hopeful, and `proportional` (the default) goes by how much of the queue is ahead at that moment. Never more is ahead than the level still shows.
+    5. A trade beyond its price means that nobody is left ahead. So does an offer from the other side at its price.
+
+**Counted once.** A trade and the book change it caused are two messages about the same lots. The trade moves the queue, and the change is then set against it, so only what goes beyond the trades counts as cancelled.
+
+### A worked example
+
+The best bid is 100.00 with 5 lots. We send an order to buy 2 lots at 100.00.
+
+| What happens at 100.00 | The level shows | Ahead of us, `proportional` | We get |
+|---|---|---|---|
+| Our order arrives | 5 | 5 | |
+| Others add 3 lots | 8 | 5 | |
+| 2 lots trade | 6 | 3 | 0 |
+| 2 lots are cancelled | 4 | 3 - 2 × 3/6 = 2 | |
+| 3 lots trade | 1 | 0 | 1 |
+| 1 lot trades | 0 | 0 | 1 |
+
+The same events with the other settings, as lots filled after each of the three trades:
+
+| `fills` | First trade | Second trade | Third trade |
+|---|---|---|---|
+| `naive` | 2 | 2 | 2 |
+| `queue`, `cancels_ahead: 1` | 0 | 2 | 2 |
+| `queue`, `cancels_ahead: proportional` | 0 | 1 | 2 |
+| `queue`, `cancels_ahead: 0` | 0 | 0 | 1 |
+
+`tests/test_queue_model.py` runs this example and compares it with both tables.
+
+### What the queue model leaves out
+
+- **Your own effect on the market.** The recorded market never saw your order. Others trade and cancel as they did, and the lots you take are back as soon as the exchange reports the level again.
+- **Orders that aren't shown.** Hidden orders ahead of you would make you wait longer.
+- **A change that arrives before its trade.** The change is then taken for a cancellation, and the trade moves the queue a second time, so an order can fill too early. A trade that arrives first is counted correctly.
+- **A price that moves through yours without a trade.** In a real market your order would have traded with whoever came to your price. Here it waits for the next printed trade.
+- **Trades with yourself.** Nothing stops your own buy and sell orders from crossing.
+
 ## Using it from Python
 
 ```python
@@ -120,10 +170,12 @@ ledger = CashLedger(initial_cash=100_000)
 
 ## What isn't modelled
 
+This list is about runs on bars. The order book has [its own](#what-the-queue-model-leaves-out), and shares the first three points.
+
 - **Borrowing costs.** Shorting is free, and always possible. In reality someone lends the asset and charges for it.
 - **Funding and interest.** Cash earns nothing, and negative cash costs nothing.
 - **Margin.** Nothing limits how much an account borrows, and nobody steps in while it's losing. Only once equity is zero or less at the end of a moment does the engine close everything and stop trading, and by then it can be below zero. [Architecture](architecture.md#when-the-money-is-gone) has the rule.
 - **Your own effect on the price.** A large order pays the same per unit as a small one, and the next bar is the same whether you traded or not. `max_participation` only limits how much trades.
-- **The queue.** A limit order fills as soon as the bar touches its limit. In a real market the orders ahead of it go first, and some touches wouldn't have filled it. So limit orders look better here than they are.
+- **The queue, with bars.** A limit order fills as soon as the bar touches its limit. In a real market the orders ahead of it go first, and some touches wouldn't have filled it. So limit orders look better here than they are.
 - **What happened inside a bar.** Highs and lows have no time, so two limit orders on the same bar can both fill even if the price couldn't have reached them in that order.
 - **Assets that go to zero.** A price has to be above zero.
