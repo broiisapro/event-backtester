@@ -61,10 +61,12 @@ def bar_problems(frame: pl.DataFrame, symbol: str) -> list[str]:
         return [f"columns must be {dict(schemas.BARS)}, got {dict(frame.schema)}"]
     if frame.is_empty():
         return ["no rows"]
+    # A source without volumes has NaN in every row. In only some rows it is a fault.
+    numbers = PRICES if frame["volume"].is_nan().all() else (*PRICES, "volume")
     rules = {
         "empty value": pl.any_horizontal(
             pl.all().is_null(),
-            pl.col(*PRICES, "volume").is_finite().not_().fill_null(True),
+            pl.col(*numbers).is_finite().not_().fill_null(True),
         ),
         "another symbol": pl.col("symbol") != symbol,
         "ts_open not before ts_close": pl.col("ts_open") >= pl.col("ts_close"),
