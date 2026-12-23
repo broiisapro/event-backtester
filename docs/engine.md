@@ -112,6 +112,22 @@ This stops mistakes. It doesn't stop a strategy that opens the price files itsel
 
 and if the weights add up to more than `max_gross`, all are scaled down by the same factor. The realized volatility is the sample standard deviation of the last `vol_window` returns, scaled to a year with `bars_per_year`. It uses the bar that has just closed, and the orders fill at the next open, so that isn't the future. An asset without enough history gets nothing, and its share stays in cash. It trades every `rebalance_every` moments.
 
+## Risk parity
+
+`RiskParity` holds every asset, long only, each for the same share of the portfolio's risk:
+
+```sh
+uv run evbt run configs/portfolio_rp.yaml --out runs/rp
+```
+
+An asset's share of the risk is its weight times its covariance with the portfolio, divided by the portfolio's variance. A calm asset gets a larger weight than a wild one, and assets that move together get less than one that goes its own way. The covariances come from the last `vol_window` returns. The whole portfolio is then scaled so that its volatility is `target_vol`, unless `max_gross` stops it first.
+
+An asset joins once it has enough history. If more than a tenth of its bars in that time are missing, for example because its prices have ended, its target is zero. It says nothing about which assets will rise.
+
+The target is met only as well as the past describes the next days. When volatility jumps, the portfolio is still sized for calmer times. In the example the made-up prices do that on purpose, and the account moves by 9.8 % a year instead of 8 %.
+
+To trade to weights of your own, build on `TargetWeights` and write `target_weights`. It sends the orders and keeps count of what's on its way.
+
 ## Call it from Python
 
 ```python

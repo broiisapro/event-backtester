@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal
 from types import MappingProxyType
 
 import msgspec
@@ -24,6 +25,49 @@ class BaseStrategy(ABC):
 
     def on_fill(self, ctx: Context, fill: FillEvent) -> None:  # noqa: B027
         """Called for each fill of this moment, before ``on_bar``. Does nothing by default."""
+
+
+class TargetWeights(BaseStrategy):
+    """Write ``target_weights``: every ``rebalance_every`` moments, each asset is traded to its.
+
+    An asset that isn't in the answer is left alone. Weights are shares of equity, negative
+    for short.
+    """
+
+    def __init__(self, rebalance_every: int) -> None:
+        self._rebalance_every = rebalance_every
+        self._moment = 0
+        # Units ordered and not yet filled, negative for sales. Without this, an order
+        # that fills slowly would be sent again at the next rebalance.
+        self._on_the_way: dict[str, Decimal] = {}
+
+    @abstractmethod
+    def target_weights(self, ctx: Context) -> dict[str, float]:
+        """The share of equity to hold in each asset, from what is known now."""
+
+    def on_fill(self, ctx: Context, fill: FillEvent) -> None:
+        self._note(fill.symbol, -fill.qty if fill.side == "buy" else fill.qty)
+
+    def on_bar(self, ctx: Context) -> None:
+        due = self._moment % self._rebalance_every == 0
+        self._moment += 1
+        if due:
+            for symbol, weight in self.target_weights(ctx).items():
+                ctx.signal(symbol, weight)
+                self._trade_to(ctx, symbol, weight)
+
+    def _trade_to(self, ctx: Context, symbol: str, weight: float) -> None:
+        close = ctx.history(symbol, ["close"], 1)["close"].item()
+        held = ctx.positions.get(symbol, 0.0) + float(self._on_the_way.get(symbol, 0))
+        units = weight * ctx.equity / close - held
+        if (qty := round_qty(abs(units))) > 0:
+            ctx.submit_order(symbol, "buy" if units > 0 else "sell", qty)
+            self._note(symbol, qty if units > 0 else -qty)
+
+    def _note(self, symbol: str, units: float) -> None:
+        self._on_the_way[symbol] = self._on_the_way.get(symbol, Decimal(0)) + Decimal(
+            repr(float(units))
+        )
 
 
 class MomentContext:

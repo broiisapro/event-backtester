@@ -142,6 +142,20 @@ class TsmomConfig(_Settings):
     """If False, a falling asset is left out instead of sold short."""
 
 
+class RiskParityConfig(_Settings):
+    """Long only, with an equal share of the risk in every asset."""
+
+    name: Literal["risk_parity"]
+    vol_window: int = Field(default=60, ge=2)
+    """How many returns the volatilities and correlations are measured over."""
+    target_vol: float = Field(default=0.10, gt=0)
+    """Yearly volatility of the portfolio as a whole."""
+    max_gross: float = Field(default=1.0, gt=0)
+    """Most that all positions together may be, as a share of equity."""
+    rebalance_every: int = Field(default=7, gt=0)
+    """Trade on every n-th moment, starting with the first."""
+
+
 class CustomStrategyConfig(_Settings):
     """A strategy of your own. ``target`` is ``module:Class``, called with ``params``."""
 
@@ -160,7 +174,18 @@ class RunConfig(_Settings):
     """For yearly figures: 365 for daily crypto prices, 252 for daily fund prices."""
     data: Annotated[SynthData | FileData, Field(discriminator="kind")]
     costs: CostConfig = CostConfig()
-    strategy: Annotated[TsmomConfig | CustomStrategyConfig, Field(discriminator="name")]
+    strategy: Annotated[
+        TsmomConfig | RiskParityConfig | CustomStrategyConfig, Field(discriminator="name")
+    ]
+
+    @model_validator(mode="after")
+    def _risk_can_be_measured(self) -> Self:
+        s = self.strategy
+        if isinstance(s, RiskParityConfig) and s.vol_window <= len(self.data.symbols):
+            raise ValueError(
+                "vol_window must be more returns than assets, or their risk can't be told apart"
+            )
+        return self
 
 
 class GridConfig(RootModel[dict[str, Annotated[tuple[Scalar, ...], Field(min_length=1)]]]):
