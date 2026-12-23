@@ -2,13 +2,23 @@
 
 import re
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
+from evbt.book.l2 import L2Book
 from evbt.cli import _run, build_app
+from evbt.config import L2ExecutionConfig
+from evbt.engine_l2 import replay_books
+from evbt.events import BookSnapshot, FillEvent, Instrument
+from evbt.execution.l2_broker import BookBroker
+from evbt.ledger import CashLedger
+from evbt.protocols import Context
 from evbt.runs import read_tables
+from evbt.strategy.base import BaseStrategy
+from evbt.synth import SynthBookHandler
 
 ROOT = Path(__file__).parent.parent
 SOURCE = "\n".join(path.read_text() for path in sorted((ROOT / "evbt").rglob("*.py")))
@@ -75,6 +85,49 @@ def test_the_strategy_on_the_engine_page_runs(
     trades = read_tables(tmp_path / "runs" / "breakout").trades
     assert trades.height > 10
     assert set(trades["side"]) == {"buy", "sell"}
+
+
+def test_the_order_book_strategy_on_the_engine_page_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pingpong.py").write_text(blocks("engine.md", "python")[2])
+    (tmp_path / "pingpong.yaml").write_text(blocks("engine.md", "yaml")[1])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    result = CliRunner().invoke(build_app(), ["run", "pingpong.yaml", "--out", "out"])
+    assert result.exit_code == 0, result.output
+    trades = read_tables(tmp_path / "out").trades
+    assert set(trades["side"]) == {"buy", "sell"}
+
+
+def test_the_order_book_example_on_the_architecture_page_is_right() -> None:
+    ten = 10 * 3600 * 1_000_000
+    x = Instrument(symbol="X", tick_size=Decimal(1), lot_size=Decimal(1))
+
+    def message(ts: int) -> BookSnapshot:
+        return BookSnapshot(ts=ts, exchange_ts=ts, symbol="X", bids=((99, 9),), asks=((101, 9),))
+
+    heard = []
+
+    class Buyer(BaseStrategy):
+        def on_bar(self, ctx: Context) -> None:
+            if ctx.now == ten + 1_000_000:
+                ctx.submit_order("X", "buy", 1)
+
+        def on_fill(self, ctx: Context, fill: FillEvent) -> None:
+            heard.append((ctx.now, fill))
+
+    broker = BookBroker(L2ExecutionConfig(delay_us=50_000), [x])
+    events = [message(ten + ms * 1000) for ms in (500, 1070, 2500)]
+    replay_books(SynthBookHandler(x, events), broker, CashLedger(1000), Buyer(), L2Book)
+    ((at, fill),) = heard
+    assert [t - ten for t in (fill.order_ts, fill.exec_ts, fill.ts, at)] == [
+        1_000_000,
+        1_050_000,
+        1_070_000,
+        2_000_000,
+    ]
+    assert (fill.ref_price, fill.price) == (100, 101)
 
 
 def test_the_python_example_on_the_engine_page_runs(
