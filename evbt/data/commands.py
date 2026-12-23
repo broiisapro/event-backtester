@@ -9,7 +9,7 @@ from typing import Annotated
 import polars as pl
 import typer
 
-from evbt.data import checks, fetch_coinbase, fetch_tiingo, store
+from evbt.data import checks, fetch_coinbase, fetch_coinmetrics, fetch_tiingo, store
 from evbt.synth import synth_bars
 
 app = typer.Typer(no_args_is_help=True, help="Get and check price files.")
@@ -55,6 +55,36 @@ def coinbase(
                 typer.echo(str(error), err=True)
                 raise typer.Exit(1) from None
             _report(name, result.bars, result.new, step)
+
+
+@fetch.command()
+def coinmetrics(
+    products: Annotated[str, typer.Option(help="Names with commas between, like BTC-USD,ETH-USD.")],
+    start: Annotated[str, typer.Option(help="First day, as 2016-01-01 (UTC).")],
+    out: Annotated[Path, typer.Option(help="The data folder.")] = Path("data"),
+    end: Annotated[
+        str | None, typer.Option(help="The day after the last one to fetch. Default: up to now.")
+    ] = None,
+) -> None:
+    """Download Coin Metrics' daily prices (CC BY-NC 4.0). One price a day, no volume."""
+    first_day = _day(start)
+    end_day = None if end is None else _day(end, "--end")
+    if end_day is not None and end_day <= first_day:
+        raise typer.BadParameter("must be after --start", param_hint="--end")
+    names = _names(products, fetch_coinmetrics.SOURCE, "1d", "--products")
+
+    since = _midnight(first_day)
+    until = None if end_day is None else _midnight(end_day)
+    with fetch_coinmetrics.client() as http:
+        for name in names:
+            try:
+                result = fetch_coinmetrics.download(
+                    http, out, name, start=since, now=_now(), end=until
+                )
+            except (fetch_coinbase.FetchError, store.StoreError) as error:
+                typer.echo(str(error), err=True)
+                raise typer.Exit(1) from None
+            _report(name, result.bars, result.new, 86_400_000_000)
 
 
 @fetch.command()

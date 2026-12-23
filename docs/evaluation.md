@@ -119,12 +119,22 @@ A Sharpe ratio above 2 gets a warning whatever the verdict. After costs, that is
 
 | | |
 |---|---|
-| Assets | BTC-USD, ETH-USD, LTC-USD and BCH-USD, daily, from January 2016 or the first bar after that |
+| Assets | BTC-USD, ETH-USD, LTC-USD and BCH-USD, daily, from January 2016 or the first price after that |
+| Prices | [Coin Metrics](https://coinmetrics.io) community data, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | Settings tried | 12: look back 30, 90, 180 or 365 days, and skip the last 0, 7 or 30 |
 | Size | 20 % yearly volatility aimed for, from the last 60 days; long and short; never more than the account holds; traded weekly |
 | Costs | 10 basis points per side, and 0, 5, 20 and 50 for comparison |
 | Windows | 3 years to choose, 1 year to test. Eight test parts, from January 2019 to November 2026 |
 | Verdict | The rule above, counting all 12 settings |
+
+**One price a day.** Coin Metrics gives each day one price: an average over about an hour and several exchanges, for the midnight (UTC) at which the day ends. Open, high, low and close are all that price, which changes what two rules mean:
+
+- *An order fills at the next day's open* becomes: at the price of the next midnight. A decision at midnight on Monday, made with that midnight's price, trades at midnight on Tuesday. Old positions are held for the day in between and earn or lose what it brings.
+- *A window's positions are closed at the next open* becomes: at the end of the next day, which is the first day of the next window. That day's gain or loss counts in that window, once.
+
+Both are later than with real opening prices, never earlier. Using the last price as the next day's open would look closer to the usual rule. But then an order would trade at the very price it was decided on, which nobody can do. In the trade table `exec_ts` is then the start of the day, although the price is from its end, `ts`.
+
+A first version of the file named Coinbase as the source. Its terms don't allow publishing results worked out from its prices without its consent, so the source was changed, before the tag and before any run.
 
 Its known weaknesses are in the file, and the report prints them. The main ones: the coins were picked knowing that they lasted, how they moved was known, and eight years can only confirm a Sharpe ratio of about 0.7 or more.
 
@@ -165,7 +175,7 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 - It corrects for the settings in the study file. It can't know about ideas that were tried and never written down.
 - Selling short costs nothing extra, and the size of an order doesn't move the price.
 - A position still open at the very last price is valued there. Closing it isn't charged.
-- An asset without a bar on the first day of a window is sold on its next bar, and the result still counts on that first day. The day's equity, and the money the next window starts with, then contain a price from a few days later. None of the gaps listed on the [price data page](data.md) touches a test part of the reference study.
+- An asset without a bar on the first day of a window is sold on its next bar, and the result still counts on that first day. The day's equity, and the money the next window starts with, then contain a price from a few days later. The files of the reference study are checked for such gaps before it is run.
 
 ## Sources
 

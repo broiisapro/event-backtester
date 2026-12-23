@@ -59,6 +59,13 @@ def render(study: SavedStudy) -> str:
     )
 
 
+CREDITS = {
+    "coinmetrics": "Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0, "
+    "creativecommons.org/licenses/by-nc/4.0. The results on this page were worked out from it"
+}
+"""What a source's licence asks to be said wherever its prices were used."""
+
+
 def _made_up(data: SynthData | FileData) -> bool:
     return isinstance(data, SynthData) or data.source == "synth"
 
@@ -195,8 +202,8 @@ def _fact_rows(study: SavedStudy, cost: str) -> list[Row]:
     if isinstance(data, SynthData):
         source = f"made up from seed {config.run.seed}"
     else:
-        name = "made up, from files" if _made_up(data) else data.source
-        source = f"{name}, {data.granularity} bars"
+        name = "made up, from files" if _made_up(data) else CREDITS.get(data.source, data.source)
+        source = f"{name}; {data.granularity} bars"
     rows: list[Row] = [
         ("Prices", source),
         ("Assets", ", ".join(data.symbols)),

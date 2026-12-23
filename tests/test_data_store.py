@@ -207,3 +207,16 @@ def test_gaps_are_the_first_and_last_missing_bar() -> None:
 
     assert store.find_gaps(holed, DAY) == [(DAY, DAY), (4 * DAY, 5 * DAY)]
     assert store.find_gaps(bars(3), DAY) == []
+
+
+def test_a_source_without_volume_has_it_unknown_in_every_row(tmp_path: Path) -> None:
+    frame = bars().with_columns(volume=pl.lit(float("nan")))
+
+    write(tmp_path, frame)
+
+    assert read(tmp_path)["volume"].is_nan().all()
+
+
+def test_volume_unknown_in_only_some_rows_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(store.StoreError, match="empty value in 1 row"):
+        write(tmp_path, changed("volume", 1, float("nan")))
