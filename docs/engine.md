@@ -230,7 +230,7 @@ data:
 ## Known limits
 
 - On bars, nothing is known about the order of prices within a bar.
-- On an order book, our orders don't change what others do. Large ones would, in a real market.
+- A large order doesn't move the price. On bars it pays the same per unit as a small one, and on an order book others don't react to it. What that leaves out can be [estimated for a study](evaluation.md#how-much-money-could-it-hold).
 - A strategy can cancel an order, but not list the ones it has waiting.
 - Everything is in USD, and prices are taken as the source adjusts them.
 - Short positions pay no borrowing cost, and there is no margin call. Once equity is zero or less, everything is closed and the run stops trading, but by then it can be below zero.
