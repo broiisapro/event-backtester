@@ -336,3 +336,15 @@ class L2Context(Context, Protocol):
     def instrument(self, symbol: str) -> Instrument:
         """The price and size steps, to turn ticks into prices and back."""
         ...
+
+
+class L2Strategy(Protocol):
+    """A strategy for order books. One written for bars fits too, if it needs no history."""
+
+    def on_bar(self, ctx: L2Context) -> None:
+        """Called at the end of each step."""
+        ...
+
+    def on_fill(self, ctx: L2Context, fill: FillEvent) -> None:
+        """Called for each fill since the last step, before ``on_bar``."""
+        ...
