@@ -22,6 +22,7 @@ Run it again and it asks only for what's missing: what comes after the last bar,
 | `BROKEN` | The file doesn't match the manifest, can't be read, is missing or unlisted, or its table breaks a rule below | 1 |
 | `missing` | Periods without a bar | 0 |
 | `zero volume` | Bars in which nothing traded | 0 |
+| `volume not known` | The source has no volumes | 0 |
 | `close up`, `close down` | A close more than 40 % from the one before | 0 |
 
 A folder with no price files also gives exit code 1. A folder that passes ends with its data hash.
@@ -44,6 +45,8 @@ data/
 ```
 
 A file holds one asset's bars, sorted by time, with the columns `symbol`, `ts_open`, `ts_close`, `open`, `high`, `low`, `close` and `volume`. Times are microseconds since 1970, UTC. Volume is in units of the asset.
+
+A source that has no volumes writes `NaN` in every row, meaning not known, which `check` reports as `volume not known`. Zero means nothing traded.
 
 A table is refused if it has a repeated or unsorted time, an empty or infinite value, a high below a low, an open or close outside low to high, a price of zero or below, a negative volume or another asset's rows.
 
@@ -91,6 +94,7 @@ print(handler.universe(handler.now), closes.height)
 | `evbt/data/handler.py` | `BarHandler` |
 | `evbt/data/fetch_coinbase.py` | The Coinbase download |
 | `evbt/data/fetch_tiingo.py` | The Tiingo download |
+| `evbt/data/fetch_coinmetrics.py` | The Coin Metrics download |
 | `evbt/data/checks.py` | What `check` looks for |
 | `evbt/data/commands.py` | The `evbt data` commands |
 
@@ -101,6 +105,21 @@ print(handler.universe(handler.now), closes.height)
 A candle is `[time, low, high, open, close, volume]`: low and high come **before** open and close. `time` is the start of the period, so a daily bar runs from midnight to midnight UTC. Both were checked against the service on 22 December 2026.
 
 Coinbase has [Market Data Terms of Use](https://www.coinbase.com/legal/market_data). Read them before you use the data. This project doesn't redistribute it, and publishes no figures or results computed from it.
+
+### Coin Metrics, one price a day
+
+```sh
+uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --out data/
+```
+
+This reads `PriceUSD` from Coin Metrics' community API, which needs no key. It asks at most 10 times in 6 seconds and takes `--end` like the Coinbase download. Each run replaces the whole file, so corrections to past prices arrive with it. If the answer has fewer bars than the file, the file is kept.
+
+- **One price a day.** `open`, `high`, `low` and `close` are all the price at the end of the day. A bar can't show what happened within the day, and an order decided at one midnight trades at the price of the next.
+- **No volume.** It is `NaN`. Anything that limits or prices an order by volume needs another source.
+- **What the price is.** Coin Metrics computes it from trades on several exchanges over 61 one-minute intervals ([methodology](https://kb.talostrading.com/coinmetrics/coin-metrics-prices/methodologies/coin-metrics-prices-methodology.md), [PriceUSD](https://kb.talostrading.com/coinmetrics/network-data/network-data-overview/market/price.md)). Nobody can trade at exactly that price.
+- **When it is known.** The last of those intervals is the minute after midnight, and publication can take five minutes. A bar ends at midnight, so its price shows up that much early. Nothing can gain from it, since the next trade is a day later. A day is stored once it is five minutes old.
+
+**Licence:** the community data is under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): no commercial use, and credit is required. Where you show anything computed from it, write "Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0" and say what you changed. That wording is this project's own; we found none that Coin Metrics prescribes. We found no other terms for this data on 22 December 2026, so check for yourself. None of the data is in this repository.
 
 ### Tiingo, for US funds
 
@@ -120,6 +139,7 @@ This command has been tried against a made-up server, and against the real one o
 - **Gaps stay gaps.** Coinbase sends no candle for some periods, and nothing is filled in. `evbt data check` lists them for your own files.
 - **One exchange.** Coinbase's prices and volumes are its own, not the whole market's.
 - **A candle is stored once.** One fetched moments after its period ended isn't asked for again, even if the exchange revises it. To start over, delete the file and fetch it.
+- **Coin Metrics prices can change.** A later download may correct past days, and so change the data hash.
 - **Exchange calendars are unknown.** For Tiingo files `check` skips weekends and gathers single missing weekdays, mostly holidays, on one line.
 - **Adjusted prices move.** A Tiingo file's past changes after a dividend or split, and so does the data hash.
 - **One writer at a time.** Two commands writing to one data folder at once can lose an entry in the manifest.

@@ -13,7 +13,7 @@ A bar can only fill an order that was sent **at or before the bar's open**. The 
 | Limit to sell | On the first bar allowed with `high >= limit` | `max(open, limit)` |
 
 - **Delay.** With `delay_bars: 2`, two bars of the asset that could have filled the order pass first.
-- **Size.** With `max_participation: 0.1`, all orders for an asset together get at most a tenth of a bar's volume, the lowest order id first. The rest of an order waits for the next bar. A bar without volume fills nothing, whatever the settings.
+- **Size.** With `max_participation: 0.1`, all orders for an asset together get at most a tenth of a bar's volume, the lowest order id first. The rest of an order waits for the next bar. A bar without volume fills nothing, whatever the settings. If the volume isn't known (`nan`, from a price source that has none), a bar fills orders as usual, but setting `max_participation` stops the run with an error.
 - **Limit orders** stay until they're filled or cancelled. If the limit was reached inside the bar, nobody knows when, so `exec_ts` is the bar's close: the latest it can have been.
 - **Sizes** have 8 decimal places and are rounded down. A part of an order with more than 15 digits is cut to 15 if a float can't hold it exactly, so splitting an order of 1234567890.1234567 units can take one more bar for the last few millionths.
 
@@ -28,7 +28,7 @@ price = open × (1 - cost)   for a sale
 fee   = price × qty × fee_bps / 10000 + fee_fixed
 ```
 
-`slippage` is either a fixed number of basis points (`bps / 10000`) or a share of the bar's range (`k × (high - low) / open`). The second makes trading dearer on wild days. It uses the range of the bar that fills the order, which the strategy hadn't seen when it decided. That's fine for a cost, and the strategy is never shown it early.
+`slippage` is either a fixed number of basis points (`bps / 10000`) or a share of the bar's range (`k × (high - low) / open`). The second makes trading dearer on wild days. It uses the range of the bar that fills the order, which the strategy hadn't seen when it decided. That's fine for a cost, and the strategy is never shown it early. Prices with a single value per day have no range, so with them this slippage is zero; use the fixed kind instead.
 
 The spread is in the price and the fee isn't. The fee is charged once per fill, so an order filled in three parts pays `fee_fixed` three times. Limit orders pay the fee but no spread or slippage. If costs would eat the whole price of a sale, the run stops with an error.
 
