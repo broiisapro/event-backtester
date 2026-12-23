@@ -32,6 +32,8 @@ class TardisBookHandler:
     fetched into. Both files are checked against the manifest first: ``StoreError`` if
     one is missing, too short or changed.
 
+    A snapshot with a bid at or above an ask raises ``StoreError`` when the run gets there.
+
     A run from a later hour begins with one snapshot of the book as it stood just before
     that hour, stamped with the time of the last message that made it.
     """
@@ -148,6 +150,8 @@ class TardisBookHandler:
             )
             sides[b"bid"].clear()
             sides[b"ask"].clear()
+            if event.bids and event.asks and event.bids[0][0] >= event.asks[0][0]:
+                raise self._crossed(path, event)
             return event
 
         for ts, exchange_ts, is_snapshot, side, price, amount in self._rows(path):
@@ -182,6 +186,15 @@ class TardisBookHandler:
             yield collected(taken)
         if not seen:
             raise store.StoreError(f"{path} has no snapshot, so there is no book to start from")
+
+    def _crossed(self, path: Path, snapshot: BookSnapshot) -> store.StoreError:
+        """A snapshot has no newer side to believe, so there is no book to go on from."""
+        bid, ask = (side[0][0] for side in (snapshot.bids, snapshot.asks))
+        tick = self._instrument.tick_size
+        return store.StoreError(
+            f"{path}: the snapshot at local_timestamp {snapshot.ts} is crossed, "
+            f"with a bid of {bid * tick} at or above an ask of {ask * tick}"
+        )
 
     def _rows(self, path: Path) -> Iterator[tuple[int, int, bytes, bytes, bytes, bytes]]:
         """Each row's two times and its last four columns, checked to be in order."""
