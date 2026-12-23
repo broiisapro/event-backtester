@@ -17,6 +17,8 @@ That config makes its own prices from a seed, so there's nothing to download. Th
 | `--start` | First day to trade. Earlier bars are only read, to warm signals up |
 | `--end` | The day after the last one |
 
+`--start` and `--end` are for runs on bars. On an [order book](#run-on-an-order-book) the data settings say when.
+
 The manifest has the settings in it, so it can repeat its own run:
 
 ```sh
@@ -127,9 +129,73 @@ print(result.equity.tail())
 
 `open_prices` reads the prices once; every run needs a fresh `prices.handler()`. `run_backtest` also takes `start`, `end` and `close_out`, which closes what is still held at the end and counts the cost. `replay` is the loop without a config, for your own handler, broker or ledger.
 
+## Run on an order book
+
+A config with `mode: book` runs on the messages of an order book. Two examples trade the same strategy on the same made-up hour. They differ only in how a waiting order fills:
+
+```sh
+uv run evbt run configs/obi_naive.yaml --out runs/obi_naive
+uv run evbt run configs/obi_queue.yaml --out runs/obi_queue
+```
+
+With `kind: naive`, a waiting order fills with the first trade at its price or beyond. With `kind: queue`, everything that stood there before it has to go first. The strategy, `OrderBookImbalance`, holds the side of the book that has more waiting. The prices are made up, so its gain or loss means nothing.
+
+A strategy of your own is written as before. `ctx.history` doesn't work here, because there are no bars. Two methods take its place:
+
+| | |
+|---|---|
+| `ctx.book(symbol)` | The book at the end of this step. `best(side)` and `levels(side, n)` give prices in ticks and sizes in lots, from the best price outwards; `size_at(side, price_ticks)` gives one size |
+| `ctx.instrument(symbol)` | Turns ticks and lots into prices and units, and back: `price`, `qty`, `ticks`, `lots` |
+
+This one buys at the best bid and then sells at the best ask, again and again. Save it as `pingpong.py`:
+
+```python
+from evbt.strategy.base import BaseStrategy
+
+
+class PingPong(BaseStrategy):
+    """Wait at the bid while holding nothing, and at the ask while holding something."""
+
+    def __init__(self, qty: float) -> None:
+        self.qty = qty
+        self.order_id = None
+
+    def on_bar(self, ctx):
+        for symbol in ctx.universe():
+            if self.order_id is not None:
+                ctx.cancel_order(self.order_id)
+                self.order_id = None
+            held = ctx.positions.get(symbol, 0.0)
+            best = ctx.book(symbol).best("ask" if held > 0 else "bid")
+            if best is not None:
+                price = ctx.instrument(symbol).price(best[0])
+                side, qty = ("sell", held) if held > 0 else ("buy", self.qty)
+                self.order_id = ctx.submit_order(symbol, side, qty, "limit", price)
+```
+
+```yaml
+mode: book
+data:
+  kind: synth_book
+  symbol: AAA
+  date: 2024-01-01
+  seconds: 600
+execution:
+  fills: {kind: queue}
+  delay_us: 50000
+strategy:
+  name: custom
+  target: pingpong:PingPong
+  params: {qty: 0.1}
+```
+
+It sends a new order every second, and each one goes to the back of the queue. `OrderBookImbalance` shows how to leave an order where it is.
+
 ## Known limits
 
-- Bars only. There is no order book, and nothing is known about the order of prices within a bar.
+- On bars, nothing is known about the order of prices within a bar.
+- On an order book, our orders don't change what others do. Large ones would, in a real market.
+- Only made-up order books can be used so far, not recorded ones.
 - A strategy can cancel an order, but not list the ones it has waiting.
 - Everything is in USD, and prices are taken as the source adjusts them.
 - Short positions pay no borrowing cost, and there is no margin call. Once equity is zero or less, everything is closed and the run stops trading, but by then it can be below zero.

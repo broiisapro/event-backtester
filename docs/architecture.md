@@ -91,9 +91,33 @@ The jump from 100 to 103 is the strategy's to bear. A backtest that fills at 100
 
 An order still waiting when the run ends isn't filled at a made-up price. It's listed in `open_orders` of the `RunResult`. With `close_out`, a run that has an `end` cancels what is waiting, sells or buys back every position at the next opens, and counts what that costs.
 
+## On an order book
+
+`run_books` runs a strategy on order books instead of bars. The clock, the ledger, the tables and the way to write a strategy stay the same. Three things differ, because an hour can hold a million messages:
+
+- **Messages come one by one.** A `BookSnapshot` replaces a whole book, a `BookChange` gives the new size at one price, and a `TradePrint` is a trade between others. For each one, `L2Broker.on_event` fills our orders first, on the book as it was. `Book.apply` changes the book after that.
+- **The strategy is asked at regular steps**, every `step_ms`, also while nothing happens. Everything up to and including the end of the step has been dealt with by then. It hears of the fills since the last step through `on_fill`, then `on_bar` is called once.
+- **The account is valued on a timer**, every `mark_ms`, and at the last message. A position is worth the middle between the best bid and ask. If a valuation and a step fall on the same time, the valuation comes first.
+
+Prices and sizes in a book are whole ticks and lots, which compare exactly. `Instrument` turns them into prices and units.
+
+An order takes `delay_us` to reach the exchange, and so does a cancellation. It arrives after everything that happened up to that moment, so it stands behind orders that were there before it. Until a cancellation arrives, the order can still fill. How orders wait and fill after that is on the [execution page](execution.md).
+
+Example: the best bid is 99 and the best ask 101. A step ends at 10:00:01.000 and the strategy sends a market order to buy. The delay is 50 milliseconds, and the next message comes at 10:00:01.070.
+
+| Field of the `FillEvent` | Value |
+|---|---|
+| `order_ts` | 10:00:01.000, the end of the step |
+| `exec_ts` | 10:00:01.050, when it arrived and traded |
+| `ts` | 10:00:01.070, the message at which the engine learned of it |
+| `ref_price` | 100, the middle |
+| `price` | 101, the ask |
+
+The strategy hears of it at 10:00:02.000, at the end of the next step.
+
 ## When the money is gone
 
-If equity is zero or less at the end of a moment, the run's trading is over. Waiting orders are cancelled, every position is closed at its next open, and the strategy isn't called again, even if that last trade brings equity back above zero. The account is still valued to the end.
+If equity is zero or less at the end of a moment, the run's trading is over. Waiting orders are cancelled, every position is closed at its next open, and the strategy isn't called again, even if that last trade brings equity back above zero. The account is still valued to the end. On an order book the same happens at the valuation that finds equity at zero or less. An order can fill there while its cancellation is on the way, and what it bought or sold is closed at a later step.
 
 Equity can end up below zero, because a short position can lose more than the account holds and there is no broker here who steps in earlier. Without this rule a strategy that sizes by equity would go on trading, and in the wrong direction: a negative weight times negative equity is a purchase.
 
@@ -105,4 +129,4 @@ A bar could also be two events, one at its open and one at its close. Then a str
 
 ## What a run leaves behind
 
-Three tables, described column by column in `evbt/schemas.py`: `equity.parquet` with one row per moment, `trades.parquet` with one row per fill, and `ledger.parquet` with every change to the account. Amounts, prices and sizes are exact decimals. The same settings, prices and seed give the same tables, byte for byte.
+Three tables, described column by column in `evbt/schemas.py`: `equity.parquet` with one row per moment or valuation, `trades.parquet` with one row per fill, and `ledger.parquet` with every change to the account. Amounts, prices and sizes are exact decimals. The same settings, prices and seed give the same tables, byte for byte.

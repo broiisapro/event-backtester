@@ -2,9 +2,9 @@
 
 A backtesting engine built like trading infrastructure. There is one event clock, and a strategy can't read a price before it exists. A simulated broker charges spread, slippage and fees, and fills orders on later bars. An exact ledger has to add up on every bar.
 
-**This is work in progress.** The engine, broker, ledger, price handling, testing over rolling periods and the report are in place. The first study is written down but has not been run on real prices, so there is no result yet, good or bad.
+**This is work in progress.** The engine, broker, ledger, price handling, testing over rolling periods and the report are in place. The first study has been run: **the strategy doesn't survive**. Its Sharpe ratio on prices it wasn't chosen on is −0.02 a year, and [the page on evaluation](docs/evaluation.md#the-result) has the details.
 
-The study will test one momentum strategy on a few coins. Its settings and its pass mark are in [configs/preregistered.yaml](configs/preregistered.yaml), written before the first run. The result will be published whatever it says.
+The study tests one momentum strategy on four coins. Its settings and its pass mark are in [configs/preregistered.yaml](configs/preregistered.yaml), fixed before the run and unchanged since.
 
 ## Install and test
 
