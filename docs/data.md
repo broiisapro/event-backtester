@@ -6,6 +6,8 @@ No market data is in this repository. You download it yourself, into `data/`, wh
 
 ## Get prices
 
+> **Don't run the Coinbase command below without Coinbase's written consent.** Its [Market Data Terms of Use](https://www.coinbase.com/legal/market_data), as of 7 August 2026, forbid using the data to develop or validate algorithms and other automated systems, or for AI work, and forbid showing anything derived from it. This project no longer downloads it. Use [Coin Metrics' prices](#coin-metrics-one-price-a-day) instead.
+
 ```sh
 uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --out data/
 uv run evbt data check --data data/
@@ -147,7 +149,7 @@ print(handler.universe(handler.now), closes.height)
 
 A candle is `[time, low, high, open, close, volume]`: low and high come **before** open and close. `time` is the start of the period, so a daily bar runs from midnight to midnight UTC. Both were checked against the service on 22 December 2026.
 
-Coinbase has [Market Data Terms of Use](https://www.coinbase.com/legal/market_data). Read them before you use the data. This project doesn't redistribute it, and publishes no figures or results computed from it.
+Coinbase's [Market Data Terms of Use](https://www.coinbase.com/legal/market_data) rule out what this project does: see the warning under [Get prices](#get-prices). The download stays in the code for those who have Coinbase's consent. None of its data is in this repository, and no result here is computed from it.
 
 ### Coin Metrics, one price a day
 
@@ -169,7 +171,7 @@ This reads `PriceUSD` from Coin Metrics' community API, which needs no key. It a
 Tardis's [terms of service](https://docs.tardis.dev/legal/terms-of-service.md), last modified 28 October 2026. This is a short account, not legal advice, so read them yourself.
 
 - The data may not be passed on. Clause 9.3 lets you show what you work out from it "in charts, statistics, research reports, academic papers and similar work".
-- **Coinbase is different.** Clause 23 governs its data instead. Among other things it forbids using Coinbase data, or anything derived from it, to "validate, benchmark or otherwise improve any artificial intelligence or machine learning model, algorithm, agent or other automated system", and showing derived works to others. That rules out testing this backtester or a strategy on Coinbase files, so don't. The command warns if you try.
+- **Coinbase is different.** Clause 23 governs its data instead. Among other things it forbids using Coinbase data, or anything derived from it, to "validate, benchmark or otherwise improve any artificial intelligence or machine learning model, algorithm, agent or other automated system", and showing derived works to others. That rules out testing this backtester or a strategy on Coinbase files, so don't. Coinbase's own terms say [the same](#coinbase). The command warns if you try.
 - The exchange's own market data terms apply as well. Check them for the exchange you pick.
 
 None of the data is in this repository, and tests use made-up files in the same format.

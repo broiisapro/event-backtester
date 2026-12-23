@@ -40,7 +40,10 @@ def coinbase(
         str | None, typer.Option(help="The day after the last one to fetch. Default: up to now.")
     ] = None,
 ) -> None:
-    """Download Coinbase's public candles. Running it again fetches only what's missing."""
+    """Download Coinbase's public candles. Running it again fetches only what's missing.
+
+    Coinbase's terms forbid most uses of this data: see docs/data.md.
+    """
     if granularity not in fetch_coinbase.GRANULARITIES:
         choices = " or ".join(fetch_coinbase.GRANULARITIES)
         raise typer.BadParameter(f"must be {choices}", param_hint="--granularity")
