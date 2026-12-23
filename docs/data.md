@@ -13,7 +13,7 @@ uv run evbt data check --data data/
 
 The first command reads Coinbase Exchange's public candles, which need no key. `--granularity` is `1d` or `1h`. It asks for at most 300 periods at a time, pauses before each request, and tries again only when the server is busy (429) or failing (5xx).
 
-Run it again and it asks only for what's missing: what comes after the last bar, and anything earlier than it has asked about before. A period that hasn't ended is never stored.
+Run it again and it asks only for what's missing: what comes after the last bar, and anything earlier than it has asked about before. A period that hasn't ended is never stored. `--end` stops before a given day; bars a file already has stay in it.
 
 `check` goes through every price file:
 
@@ -50,6 +50,19 @@ A table is refused if it has a repeated or unsorted time, an empty or infinite v
 The manifest records each file's source, range, row count and SHA-256, when it was downloaded and how far back it was asked for. A file is read only if it matches its checksum. Files are written under a temporary name and then renamed. If writing stops between a file and the manifest, `check` and the Coinbase download name the file to delete.
 
 The **data hash** is the SHA-256 of the manifest without the download times and the range asked for. Each run records it, so you can tell whether two runs saw the same prices.
+
+### A folder for each study
+
+The data hash covers **the whole folder**, not only the files a run uses. Adding, removing or updating any price file in it, even one the run never reads, changes the hash, and repeating a run from its manifest then stops with "the prices have changed". A later download adds newer days, so it changes the hash too.
+
+So give a study a folder of its own, fetch up to a fixed day, and leave the folder alone. For the registered study, which ends on 1 December 2026:
+
+```sh
+uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --end 2026-12-01 --out data/study
+uv run evbt data check --data data/study
+```
+
+Fetched this way into a new folder, the files hold the same days whenever you do it. Their hash is the same as long as Coinbase sends the same candles.
 
 ## Read them without seeing ahead
 

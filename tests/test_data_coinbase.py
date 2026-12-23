@@ -373,3 +373,50 @@ def test_a_write_stopped_before_the_manifest_says_which_file_to_delete(
     path.unlink()
     download(Server(now=FIRST + 5 * DAY), tmp_path)
     assert stored(tmp_path) == days(0, 5)
+
+
+def test_up_to_a_fixed_day_the_data_is_the_same_whenever_it_is_fetched(tmp_path: Path) -> None:
+    end = days(5, 1)[0] * MICRO
+    download(Server(now=FIRST + 5 * DAY + 60), tmp_path / "soon", end=end)
+    download(Server(now=FIRST + 40 * DAY), tmp_path / "late", end=end)
+
+    assert stored(tmp_path / "late") == days(0, 5)  # the end day itself is left out
+    assert store.data_hash(tmp_path / "soon") == store.data_hash(tmp_path / "late")
+
+
+def test_fetching_again_with_the_same_end_asks_nothing(tmp_path: Path) -> None:
+    end = days(5, 1)[0] * MICRO
+    download(Server(now=FIRST + 8 * DAY), tmp_path, end=end)
+
+    again = Server(now=FIRST + 40 * DAY)
+    assert download(again, tmp_path, end=end).new == 0
+
+    assert again.requests == []
+
+
+def test_an_end_in_the_future_still_leaves_out_the_running_period(tmp_path: Path) -> None:
+    download(Server(now=FIRST + 3 * DAY + 60), tmp_path, end=days(30, 1)[0] * MICRO)
+
+    assert stored(tmp_path) == days(0, 3)
+
+
+def test_the_command_takes_an_end_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    arguments = ("--products", "BTC-USD", "--start", "2020-01-01", "--out", str(tmp_path))
+
+    code, output = run(monkeypatch, Server(now=FIRST + 9 * DAY), *arguments, "--end", "2020-01-04")
+
+    assert code == 0, output
+    assert "BTC-USD: 3 bars, 2020-01-01 to 2020-01-03" in output
+
+
+@pytest.mark.parametrize("end", ["2020-01-01", "2019-12-31", "later"])
+def test_an_end_that_is_not_after_the_start_is_wrong_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    server = Server(now=FIRST + 9 * DAY)
+    arguments = ("--products", "BTC-USD", "--start", "2020-01-01", "--out", str(tmp_path))
+
+    code, _ = run(monkeypatch, server, *arguments, "--end", end)
+
+    assert code == 2
+    assert server.requests == []

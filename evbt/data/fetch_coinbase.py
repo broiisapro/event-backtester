@@ -55,19 +55,22 @@ def download(
     granularity: str,
     start: int,
     now: int,
+    end: int | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> Download:
     """Bring the file of ``product`` in ``root`` up to date, from ``start`` on.
 
     Only what's missing is asked for: what's earlier than anything asked before, and
-    what's after the last bar. A period that hasn't ended by ``now`` is left out.
-    ``start`` and ``now`` are microseconds since 1970, UTC. Nothing is written unless
+    what's after the last bar. A period that hasn't ended by ``now``, or by ``end``
+    if that is earlier, is left out; bars the file already has stay. ``start``,
+    ``now`` and ``end`` are microseconds since 1970, UTC. Nothing is written unless
     every request succeeds.
     """
     seconds = GRANULARITIES[granularity]
     step = seconds * _MICRO
     first = -(-start // step) * step
-    last = (now // step - 1) * step  # where the newest finished period starts
+    until = now if end is None else min(now, end)
+    last = (until // step - 1) * step  # where the newest finished period starts
 
     entry = store.read_manifest(root).get(store.bars_path(SOURCE, granularity, product))
     old = pl.DataFrame(schema=schemas.BARS)

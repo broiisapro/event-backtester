@@ -28,21 +28,28 @@ def coinbase(
     start: Annotated[str, typer.Option(help="First day, as 2016-01-01 (UTC).")],
     out: Annotated[Path, typer.Option(help="The data folder.")] = Path("data"),
     granularity: Annotated[str, typer.Option(help="1d or 1h.")] = "1d",
+    end: Annotated[
+        str | None, typer.Option(help="The day after the last one to fetch. Default: up to now.")
+    ] = None,
 ) -> None:
     """Download Coinbase's public candles. Running it again fetches only what's missing."""
     if granularity not in fetch_coinbase.GRANULARITIES:
         choices = " or ".join(fetch_coinbase.GRANULARITIES)
         raise typer.BadParameter(f"must be {choices}", param_hint="--granularity")
     first_day = _day(start)
+    end_day = None if end is None else _day(end, "--end")
+    if end_day is not None and end_day <= first_day:
+        raise typer.BadParameter("must be after --start", param_hint="--end")
     names = _names(products, fetch_coinbase.SOURCE, granularity, "--products")
 
-    since = int(dt.datetime.combine(first_day, dt.time(), dt.UTC).timestamp()) * 1_000_000
+    since = _midnight(first_day)
+    until = None if end_day is None else _midnight(end_day)
     step = fetch_coinbase.GRANULARITIES[granularity] * 1_000_000
     with fetch_coinbase.client() as http:
         for name in names:
             try:
                 result = fetch_coinbase.download(
-                    http, out, name, granularity=granularity, start=since, now=_now()
+                    http, out, name, granularity=granularity, start=since, now=_now(), end=until
                 )
             except (fetch_coinbase.FetchError, store.StoreError) as error:
                 typer.echo(str(error), err=True)
@@ -72,7 +79,7 @@ def tiingo(
         )
         raise typer.Exit(2)
 
-    since = int(dt.datetime.combine(first_day, dt.time(), dt.UTC).timestamp()) * 1_000_000
+    since = _midnight(first_day)
     with fetch_tiingo.client(key) as http:
         for name in names:
             try:
@@ -140,11 +147,16 @@ def check(
         raise typer.Exit(1) from None
 
 
-def _day(text: str) -> dt.date:
+def _day(text: str, option: str = "--start") -> dt.date:
     try:
         return dt.date.fromisoformat(text)
     except ValueError:
-        raise typer.BadParameter("must be a date like 2016-01-01", param_hint="--start") from None
+        raise typer.BadParameter("must be a date like 2016-01-01", param_hint=option) from None
+
+
+def _midnight(day: dt.date) -> int:
+    """The start of a day, UTC, in microseconds since 1970."""
+    return int(dt.datetime.combine(day, dt.time(), dt.UTC).timestamp()) * 1_000_000
 
 
 def _names(text: str, source: str, granularity: str, option: str) -> list[str]:

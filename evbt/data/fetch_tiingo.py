@@ -1,4 +1,7 @@
-"""Daily bars of US funds and shares from Tiingo, which needs a free key.
+"""Daily bars of US funds and shares from Tiingo, which needs a key.
+
+Tiingo's free plan doesn't allow saving its data, and this module saves it: use it
+only with a plan that allows that. See docs/data.md.
 
 Tiingo's adjusted prices are kept as they come. A dividend or a split changes every
 earlier one, so each download replaces the whole file: old and new rows are never
