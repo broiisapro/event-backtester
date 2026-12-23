@@ -90,7 +90,7 @@ def test_bounds_and_recorded_books_are_refused_with_a_reason(tmp_path: Path) -> 
     assert code == 2
     assert "no start or end" in output
     recorded = config.model_dump(mode="json") | {
-        "data": {"kind": "tardis", "symbol": "BTC-USD", "date": "2024-01-01"}
+        "data": {"kind": "tardis", "exchange": "x", "symbol": "BTC-USD", "date": "2024-01-01"}
     }
     with pytest.raises(ConfigError, match="can't be read yet"):
         open_books(L2RunConfig.model_validate(recorded))

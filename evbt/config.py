@@ -314,7 +314,9 @@ class TardisData(_Settings):
     """A recorded order book, from files fetched before the run."""
 
     kind: Literal["tardis"]
-    exchange: Literal["coinbase"] = "coinbase"
+    exchange: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    """As in the name of its folder. Not every exchange's terms allow this use: see
+    ``docs/data.md``."""
     symbol: str = Field(min_length=1)
     date: dt.date
     start_hour: int = Field(default=0, ge=0, le=23)
