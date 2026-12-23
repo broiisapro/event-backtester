@@ -19,7 +19,7 @@
 | `evbt/data/store.py` | Price files, with a manifest that has a checksum for each |
 | `evbt/data/handler.py` | `BarHandler`, the `DataHandler` that can't show the future |
 | `evbt/data/fetch_coinbase.py` | Downloads daily and hourly prices from Coinbase |
-| `evbt/data/fetch_tiingo.py` | Downloads daily prices of US funds and shares from Tiingo, with a free key |
+| `evbt/data/fetch_tiingo.py` | Downloads daily prices of US funds and shares from Tiingo. The free plan doesn't allow it, see [the terms](data.md#sources-and-their-terms) |
 | `evbt/data/checks.py` | Looks for what's broken or odd in a data folder |
 | `evbt/data/commands.py` | The `evbt data` commands |
 | `evbt/execution/bar_broker.py` | `BarBroker`: fills with spread, slippage, fees, delay and a volume limit |

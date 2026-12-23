@@ -9,6 +9,7 @@ from evbt.config import (
     ConfigError,
     CostConfig,
     CustomStrategyConfig,
+    FileData,
     GridConfig,
     RangeSlippage,
     RunConfig,
@@ -86,6 +87,12 @@ def test_the_hash_changes_with_any_value_and_is_fixed_across_machines() -> None:
     other = config.model_copy(update={"seed": 8})
     assert config_hash(other) != config_hash(config)
     assert len(config_hash(config)) == 64
+
+
+@pytest.mark.parametrize("source", ["coinbase", "coinmetrics", "tiingo", "synth"])
+def test_a_run_can_read_every_source_there_is_a_command_for(source: str) -> None:
+    data = {"kind": "files", "source": source, "granularity": "1d", "symbols": ["BTC-USD"]}
+    assert FileData.model_validate(data).source == source
 
 
 def test_a_wrong_key_is_named_with_a_suggestion() -> None:

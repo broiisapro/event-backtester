@@ -1,0 +1,17 @@
+# A small walk-forward on made-up prices, run by check_phase1.sh. Its result means nothing.
+run:
+  seed: 7
+  data:
+    kind: synth
+    symbols: [SYN-A, SYN-B, SYN-C]
+    start: 2016-01-01
+    days: 2000
+    trend: 0.5
+  costs:
+    half_spread_bps: 2
+    slippage: {kind: fixed, bps: 2}
+    fee_bps: 8
+  strategy: {name: tsmom, lookback: 90}
+grid: {lookback: [30, 90]}
+windows: {train_years: 3, test_years: 1, step_years: 1, start: 2016-01-01}
+cost_levels_bps: [0, 5, 10, 20, 50]
