@@ -35,7 +35,7 @@
 | `evbt/report/render.py` | Builds the report, one HTML file that works offline |
 | `evbt/report/commands.py` | The `evbt report` command |
 | `evbt/engine.py` | `run_backtest`, which puts the parts together and returns a `RunResult`, and `replay`, the loop itself |
-| `evbt/engine_l2.py` | `replay_books`: the loop for runs on order books |
+| `evbt/engine_l2.py` | `run_books`: the same for order books, and `replay_books`, its loop |
 | `evbt/runs.py` | `run_to_folder`: from settings to files, with a `RunManifest` to repeat the run from |
 | `evbt/cli.py` | The `evbt` command |
 

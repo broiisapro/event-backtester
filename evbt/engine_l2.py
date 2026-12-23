@@ -10,8 +10,10 @@ from itertools import count
 
 import polars as pl
 
+from evbt.book.l2 import L2Book
 from evbt.clock import ClockError, EventQueue
-from evbt.engine import OpenOrder
+from evbt.config import L2RunConfig, config_hash
+from evbt.engine import OpenOrder, RunResult
 from evbt.events import (
     BookSide,
     BookSnapshot,
@@ -26,6 +28,8 @@ from evbt.events import (
     TimerEvent,
     TradePrint,
 )
+from evbt.execution.l2_broker import BookBroker
+from evbt.ledger import CashLedger
 from evbt.protocols import (
     Book,
     BookView,
@@ -36,6 +40,7 @@ from evbt.protocols import (
     LedgerSnapshot,
 )
 from evbt.strategy.base import MomentContext
+from evbt.strategy.build import build_l2_strategy
 
 
 class ReadOnlyBook:
@@ -122,6 +127,31 @@ class StepContext(MomentContext):
 
 def _no_bars(symbol: str, fields: Sequence[str], n: int, asof: int) -> pl.DataFrame:
     raise ValueError("a run on order books has no bars; look at ctx.book(symbol)")
+
+
+def run_books(config: L2RunConfig, handler: L2Handler) -> RunResult:
+    """Run the config's strategy over the handler's order books. See ``replay_books``.
+
+    The handler must be fresh: ``ValueError`` if it has already handed out an event.
+    """
+    ledger = CashLedger(config.initial_cash)
+    open_orders = replay_books(
+        handler,
+        BookBroker(config.execution, [handler.instrument(s) for s in handler.symbols()]),
+        ledger,
+        build_l2_strategy(config),
+        L2Book,
+        step_us=config.step_ms * 1000,
+        mark_us=config.mark_ms * 1000,
+    )
+    equity, trades, book = ledger.tables()
+    return RunResult(
+        equity=equity,
+        trades=trades,
+        ledger=book,
+        config_hash=config_hash(config),
+        open_orders=open_orders,
+    )
 
 
 def replay_books(

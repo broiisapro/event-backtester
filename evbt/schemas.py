@@ -7,7 +7,7 @@ Exposures are floats, as a share of equity. Ids count from 1.
 import polars as pl
 from pydantic import BaseModel, ConfigDict
 
-from evbt.config import RunConfig
+from evbt.config import L2RunConfig, RunConfig
 
 MONEY = pl.Decimal(38, 12)
 
@@ -146,7 +146,7 @@ class RunManifest(BaseModel):
     created_at: str
     git_commit: str | None
     config_hash: str
-    config: RunConfig
+    config: RunConfig | L2RunConfig
     start: int | None
     end: int | None
     data_manifest_hash: str | None
