@@ -21,7 +21,7 @@ The study asks whether following trends on four coins (BTC, ETH, LTC and BCH) ea
 
 Costs aren't the reason: even without any, the Sharpe ratio is 0.02. The settings, the costs and the rule for the verdict were fixed in [configs/preregistered.yaml](configs/preregistered.yaml), under the tag `preregistered-v1`, before the study was run on real prices. It was run once for the result.
 
-[What the result means and what it doesn't](docs/evaluation.md#the-result) · [The full report](docs/results/index.html), one file to download and open in a browser
+[What the result means and what it doesn't](docs/evaluation.md#the-result) · [The full report](https://broiisapro.github.io/event-backtester/)
 
 ## How it works
 

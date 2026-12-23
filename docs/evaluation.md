@@ -157,7 +157,7 @@ It is run once for the result, which is published whatever it says. If a mistake
 - **One setting did better over the whole test period**: 30 days back and none skipped, with 0.78. That is known only afterwards, which is why it isn't the result. From 12 settings without any skill, the best would be expected at about 0.55.
 - **It doesn't prove that there's no effect.** The intervals are wide, and a small real one would not have shown.
 
-The [full report](results/index.html) is one file to download and open in a browser. [Its manifest](results/manifest.json) has the hashes of the study file and of the prices, and the version of every package. The prices themselves are not in this repository.
+The [full report](https://broiisapro.github.io/event-backtester/) is one file, also [in this repository](results/index.html), and works offline. [Its manifest](results/manifest.json) has the hashes of the study file and of the prices, and the version of every package. The prices themselves are not in this repository.
 
 Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0. The results were worked out from it, and the licence's ban on commercial use holds for them too.
 
