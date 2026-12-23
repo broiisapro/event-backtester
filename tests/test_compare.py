@@ -172,21 +172,26 @@ def test_the_command_prints_the_table(folders: list[Path]) -> None:
         assert words in output
 
 
-def test_recorded_books_are_compared_with_their_data_folder(tmp_path: Path) -> None:
-    # Made-up messages, in files as a recording has them.
+def recorded_runs(base: Path) -> tuple[Path, list[Path], list[str], list[str]]:
+    """Two runs on made-up messages, in files as a recording has them, and the rows."""
     instrument = Instrument(symbol="BTCUSD", tick_size=Decimal("0.01"), lot_size=Decimal("1E-8"))
     book: list[str] = []
     trades: list[str] = []
     for event in synth_book(instrument, MIDNIGHT, 600, 7):
         (trades if isinstance(event, TradePrint) else book).extend(as_row(event, instrument))
-    data = tmp_path / "data"
+    data = base / "data"
     save(data, book, trades, hours=1)
     recorded = {"kind": "tardis", "exchange": EXCHANGE, "symbol": "BTCUSD", "date": DAY}
     runs = []
     for i, how in enumerate([NAIVE, QUEUES[0]]):
         settings = config(how).model_dump() | {"data": recorded}
-        runs.append(tmp_path / str(i))
+        runs.append(base / str(i))
         run_to_folder(L2RunConfig.model_validate(settings), runs[-1], data=data)
+    return data, runs, book, trades
+
+
+def test_recorded_books_are_compared_with_their_data_folder(tmp_path: Path) -> None:
+    data, runs, _, _ = recorded_runs(tmp_path)
     code, output = evbt("compare", *runs, "--data", data)
     assert code == 0, output
     naive, queued = compare(runs, data=data)
@@ -194,6 +199,59 @@ def test_recorded_books_are_compared_with_their_data_folder(tmp_path: Path) -> N
     code, output = evbt("compare", *runs)
     assert code == 2
     assert "data folder" in output
+
+
+def test_recorded_data_that_changed_after_the_last_fill_is_refused(tmp_path: Path) -> None:
+    _, runs, book, trades = recorded_runs(tmp_path)
+    last_fill = max(pl.read_parquet(run / "trades.parquet")["exec_ts"].max() for run in runs)  # type: ignore[type-var]
+    times = [int(row.split(",")[3]) for row in book]
+    assert times[-1] > last_fill  # type: ignore[operator]
+    # The last book row again, a little later and with another size: no fill can change.
+    cells = book[-1].split(",")
+    cells[2] = cells[3] = str(times[-1] + 1)
+    cells[-1] = str(Decimal(cells[-1]) + 1)
+    changed = tmp_path / "changed"
+    save(changed, [*book, ",".join(cells)], trades, hours=1)
+    code, output = evbt("compare", *runs, "--data", changed)
+    assert code == 2, output
+    assert "other data" in output
+    assert "| Gain" not in output
+
+
+def test_another_equity_with_the_same_trades_is_noticed(
+    folders: list[Path], tmp_path: Path
+) -> None:
+    for file in folders[0].iterdir():
+        (tmp_path / file.name).write_bytes(file.read_bytes())
+    equity = pl.read_parquet(tmp_path / "equity.parquet")
+    equity.head(equity.height - 1).write_parquet(tmp_path / "equity.parquet")
+    with pytest.raises(CompareError, match="other equity"):
+        compare([tmp_path, folders[1]])
+
+
+def test_runs_on_either_core_are_compared(folders: list[Path], tmp_path: Path) -> None:
+    # Only the manifest says cpp, so this needs no compiled part. That both cores write the
+    # same tables is tested elsewhere.
+    for file in folders[1].iterdir():
+        (tmp_path / file.name).write_bytes(file.read_bytes())
+    manifest = (tmp_path / "manifest.json").read_text(encoding="utf-8")
+    assert manifest.count('"core": "python"') == 1
+    (tmp_path / "manifest.json").write_text(
+        manifest.replace('"core": "python"', '"core": "cpp"'), encoding="utf-8"
+    )
+    assert compare([folders[0], tmp_path]) == compare(folders[:2])
+
+
+def test_the_folder_of_a_study_is_refused_in_one_line(folders: list[Path], tmp_path: Path) -> None:
+    root = CONFIGS.parent
+    code, output = evbt(
+        "walkforward", root / "scripts" / "phase1_study.yaml", "--out", tmp_path / "study"
+    )
+    assert code == 0, output
+    code, output = evbt("compare", folders[0], tmp_path / "study")
+    assert code == 2
+    assert "isn't a run on an order book" in output
+    assert len(output.strip().splitlines()) == 1
 
 
 def test_the_published_table_is_what_the_command_prints(tmp_path: Path) -> None:
