@@ -313,6 +313,7 @@ def test_the_capacity_and_its_curve_are_shown(study: SavedStudy) -> None:
     text = text_of(page)
     assert "About $2,000,000." in text
     assert "$2,000,000 (the capacity)" in text
+    assert "at half that strength it would be $8,000,000, at twice $500,000." in text
     charts = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
     curve, found = charts["capacity"]["data"]
     assert len(curve["x"]) == 25

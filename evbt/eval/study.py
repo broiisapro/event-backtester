@@ -50,6 +50,8 @@ class StudyManifest(BaseModel):
     study_sha256: str
     config_hash: str
     data_manifest_hash: str | None
+    volume_manifest_hash: str | None = None
+    """Of the dollar volumes, if a capacity was worked out from files of them."""
     seed: int
     python_version: str
     package_versions: dict[str, str]

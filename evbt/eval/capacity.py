@@ -11,6 +11,7 @@ single size would be the answer.
 
 import math
 from collections.abc import Callable
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
@@ -18,7 +19,13 @@ import polars as pl
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
+from evbt.config import WalkForwardConfig
+from evbt.data import volume
+from evbt.data.store import StoreError
 from evbt.eval.metrics import bar_returns, sharpe_per_bar
+from evbt.eval.walkforward import WalkForward
+from evbt.execution.impact import impact_cost, past_market
+from evbt.runs import Prices
 
 type Floats = NDArray[np.float64]
 type Past = Callable[[str, int], tuple[float, float]]
@@ -62,6 +69,49 @@ class Capacity(BaseModel):
     curve: tuple[Point, ...] = ()
 
 
+def open_volumes(
+    config: WalkForwardConfig, prices: Prices, data: Path | None
+) -> tuple[pl.DataFrame, str | None]:
+    """The dollar volumes for a study's prices, and the hash of their files.
+
+    They come from the bars if those have a volume, and from the volume files of the same
+    source in the data folder otherwise. ``StoreError`` if there are none.
+    """
+    if not prices.bars["volume"].is_nan().all():
+        return volume.from_bars(prices.bars), None
+    source, symbols = config.run.data.source, config.run.data.symbols
+    assert data is not None
+    tables = [volume.read(data, source=source, symbol=symbol) for symbol in symbols]
+    return pl.concat(tables), volume.data_hash(data, source=source, symbols=symbols)
+
+
+def of_study(
+    config: WalkForwardConfig, study: WalkForward, prices: Prices, volumes: pl.DataFrame
+) -> Capacity | None:
+    """The capacity of a finished study. None if its file doesn't ask for one."""
+    wanted = config.capacity
+    if wanted is None:
+        return None
+    # The orders are looked at afterwards, so the prices are played through first. Each
+    # look-up still only sees the days that had ended when the order was sent.
+    handler = prices.handler()
+    while handler.next_event() is not None:
+        pass
+    amounts = volume.DollarVolume(volumes, handler)
+
+    def past(symbol: str, sent: int) -> tuple[float, float]:
+        return past_market(symbol, sent, wanted.window_days, prices=handler, volumes=amounts)
+
+    return estimate(
+        study.joined.equity,
+        study.joined.trades,
+        y=wanted.impact,
+        past=past,
+        impact=impact_cost,
+        bars_per_year=config.run.bars_per_year,
+    )
+
+
 def estimate(
     equity: pl.DataFrame,
     trades: pl.DataFrame,
@@ -73,12 +123,20 @@ def estimate(
 ) -> Capacity:
     """Find the capacity by search. ``y`` is the strength of the impact.
 
-    ``past`` and ``impact`` raise ``ValueError`` for an order whose market isn't known, and
-    that ends the estimate: leaving such an order out would make it look free.
+    ``past`` and ``impact`` raise ``ValueError`` or ``StoreError`` for an order whose market
+    isn't known. Then there is no capacity: leaving such an order out would make it free.
     """
     yearly = math.sqrt(bars_per_year)
     net = bar_returns(equity)
-    paid, at_one_dollar = _costs(equity, trades, len(net), y, past, impact)
+    try:
+        paid, at_one_dollar = _costs(equity, trades, len(net), y, past, impact)
+    except (ValueError, StoreError) as error:
+        return Capacity(
+            account=None,
+            reason=f"the market of an order isn't known ({error})",
+            gross_sharpe=None,
+            other_costs_sharpe=None,
+        )
     gross = net + paid
 
     def sharpe(root: float) -> float:
@@ -152,9 +210,9 @@ def _costs(
         if row < 0 or values[row] <= 0:
             continue
         share = size / values[row]
-        volume, volatility = past(symbol, sent)
+        traded, volatility = past(symbol, sent)
         paid[row] += cost / values[row]
         moved[row] += share * impact(
-            share, daily_volume_usd=volume, daily_volatility=volatility, y=y
+            share, daily_volume_usd=traded, daily_volatility=volatility, y=y
         )
     return paid, moved

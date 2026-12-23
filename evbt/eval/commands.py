@@ -10,6 +10,7 @@ import typer
 
 from evbt.config import ConfigError, WalkForwardConfig, config_hash, parse_config
 from evbt.data.store import StoreError
+from evbt.eval.capacity import of_study, open_volumes
 from evbt.eval.compare import CompareError, compare, to_markdown
 from evbt.eval.costs import cost_table, total_bps
 from evbt.eval.study import StudyManifest, file_hash, save_study
@@ -37,19 +38,23 @@ def study_to_folder(study_file: Path, folder: Path, *, data: Path | None = None)
     except (OSError, ValueError) as error:
         raise ConfigError(f"{study_file}: {error}") from error
     prices = open_prices(config.run, data)
+    # Before the study is run: a missing file should not be found out at its end.
+    volumes, volume_hash = open_volumes(config, prices, data) if config.capacity else (None, None)
     study = walk_forward(config, prices.handler)
     costs = cost_table(config, study, prices.handler)
+    capacity = None if volumes is None else of_study(config, study, prices, volumes)
     manifest = StudyManifest(
         created_at=dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         git_commit=source_commit(),
         study_sha256=file_hash(text),
         config_hash=config_hash(config),
         data_manifest_hash=prices.data_hash,
+        volume_manifest_hash=volume_hash,
         seed=config.run.seed,
         python_version=platform.python_version(),
         package_versions=package_versions(),
     )
-    save_study(folder, study, costs, text, manifest)
+    save_study(folder, study, costs, text, manifest, capacity)
     return study
 
 

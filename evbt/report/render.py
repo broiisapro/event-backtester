@@ -55,6 +55,8 @@ def render(study: SavedStudy) -> str:
         month_rows=_month_rows(study.equity),
         capacity=study.capacity,
         capacity_size=_dollars(study.capacity.account if study.capacity else None),
+        capacity_half=_dollars(_at_impact(study.capacity, 0.5)),
+        capacity_double=_dollars(_at_impact(study.capacity, 2)),
         capacity_rows=_capacity_rows(study.capacity),
         fact_rows=_fact_rows(study, cost),
         study_sha256=study.manifest.study_sha256,
@@ -185,6 +187,17 @@ def _cost_rows(costs: pl.DataFrame) -> list[Row]:
     ]
 
 
+def _at_impact(capacity: Capacity | None, times: float) -> float | None:
+    """The capacity if orders moved the price this many times as much.
+
+    The cost goes with the strength times the root of the account, so twice the strength
+    leaves a quarter of the account.
+    """
+    if capacity is None or capacity.account is None:
+        return None
+    return capacity.account / times**2
+
+
 def _capacity_rows(capacity: Capacity | None) -> list[Row]:
     """Every third point of the curve. The capacity itself is one of them."""
     return [
@@ -240,6 +253,11 @@ def _fact_rows(study: SavedStudy, cost: str) -> list[Row]:
         ("Settings tried", str(len(config.grid.settings()))),
         ("Settings from earlier studies", str(config.earlier_trials)),
     ]
+    if config.capacity is not None:
+        rows += [
+            ("Strength of an order\u2019s effect on the price", f"{config.capacity.impact:g}"),
+            ("Volume and volatility for it", f"over {config.capacity.window_days} days"),
+        ]
     if isinstance(config.run.strategy, TsmomConfig):
         s = config.run.strategy
         rows += [
@@ -253,6 +271,11 @@ def _fact_rows(study: SavedStudy, cost: str) -> list[Row]:
         ("Study file, SHA-256", manifest.study_sha256),
         ("Settings, hash", manifest.config_hash),
         ("Price files, hash", manifest.data_manifest_hash or "none, no files were read"),
+        *(
+            [("Volume files, hash", manifest.volume_manifest_hash)]
+            if manifest.volume_manifest_hash
+            else []
+        ),
         ("Code, commit", manifest.git_commit or "not known"),
     ]
 
