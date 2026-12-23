@@ -1,4 +1,7 @@
-"""One order book with every price level, kept up to date from an exchange's messages."""
+"""One order book with every price level, kept up to date from an exchange's messages.
+
+``cpp/book.hpp`` has the same rules in C++. Change both together: a test compares them.
+"""
 
 from bisect import bisect_left
 from itertools import islice

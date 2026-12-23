@@ -1,4 +1,7 @@
-"""Fills orders from an order book, with a delay and a place in the queue."""
+"""Fills orders from an order book, with a delay and a place in the queue.
+
+``cpp/broker.cpp`` has the same rules in C++. Change both together: a test compares them.
+"""
 
 from bisect import insort
 from collections import defaultdict
@@ -122,10 +125,7 @@ class BookBroker:
         if order.order_id in self._orders:
             raise ValueError(f"order id {order.order_id} was used before")
         market = self._markets[order.symbol]
-        limit = None if order.limit_price is None else market.instrument.ticks(order.limit_price)
-        lots = market.instrument.lots(order.qty)
-        if not lots:
-            raise ValueError(f"{order.qty} is less than one lot of {order.symbol}")
+        lots, limit = order_size(market.instrument, order)
         one = _Order(order, lots, limit)
         self._orders[order.order_id] = one
         self._send(market, _Message(order.ts + self._config.delay_us, one, cancels=False))
@@ -326,23 +326,62 @@ class BookBroker:
     ) -> FillEvent:
         one.left -= lots
         self._fills += 1
-        instrument = market.instrument
-        price, qty = instrument.price(price_ticks), instrument.qty(lots)
-        bid, ask = book.best("bid"), book.best("ask")
-        middle = price
-        if bid is not None and ask is not None:
-            middle = (instrument.price(bid[0]) + instrument.price(ask[0])) / 2
-        bps = self._config.maker_fee_bps if maker else self._config.taker_fee_bps
-        return FillEvent(
-            ts=event.ts,
+        return fill_event(
+            self._config,
+            market.instrument,
+            one.event,
+            book,
             fill_id=self._fills,
-            order_id=one.event.order_id,
-            symbol=one.event.symbol,
-            side=one.event.side,
-            qty=qty,
-            price=price,
-            fee=price * qty * bps / _BPS,
-            ref_price=middle,
-            order_ts=one.event.ts,
+            lots=lots,
+            price_ticks=price_ticks,
+            ts=event.ts,
             exec_ts=at,
+            maker=maker,
         )
+
+
+# The same for both cores
+
+
+def order_size(instrument: Instrument, order: OrderEvent) -> tuple[int, int | None]:
+    """An order's lots and its limit in ticks. ``ValueError`` if the exchange wouldn't take it."""
+    limit = None if order.limit_price is None else instrument.ticks(order.limit_price)
+    lots = instrument.lots(order.qty)
+    if not lots:
+        raise ValueError(f"{order.qty} is less than one lot of {order.symbol}")
+    return lots, limit
+
+
+def fill_event(
+    config: L2ExecutionConfig,
+    instrument: Instrument,
+    order: OrderEvent,
+    book: BookView,
+    *,
+    fill_id: int,
+    lots: int,
+    price_ticks: int,
+    ts: int,
+    exec_ts: int,
+    maker: bool,
+) -> FillEvent:
+    """A fill in prices and units, with its fee."""
+    price, qty = instrument.price(price_ticks), instrument.qty(lots)
+    bid, ask = book.best("bid"), book.best("ask")
+    middle = price
+    if bid is not None and ask is not None:
+        middle = (instrument.price(bid[0]) + instrument.price(ask[0])) / 2
+    bps = config.maker_fee_bps if maker else config.taker_fee_bps
+    return FillEvent(
+        ts=ts,
+        fill_id=fill_id,
+        order_id=order.order_id,
+        symbol=order.symbol,
+        side=order.side,
+        qty=qty,
+        price=price,
+        fee=price * qty * bps / _BPS,
+        ref_price=middle,
+        order_ts=order.ts,
+        exec_ts=exec_ts,
+    )

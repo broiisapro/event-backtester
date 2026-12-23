@@ -3,15 +3,15 @@
 import datetime as dt
 from collections import defaultdict
 from decimal import Decimal
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Literal
 
 import msgspec
 import pytest
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from evbt.book.l2 import L2Book
 from evbt.config import L2ExecutionConfig, NaiveFills, QueueFills
 from evbt.events import (
     BookChange,
@@ -25,11 +25,11 @@ from evbt.events import (
     Side,
     TradePrint,
 )
-from evbt.execution.l2_broker import BookBroker
-from evbt.protocols import L2Broker
+from evbt.execution.cores import Core, book_parts
 from evbt.synth import day_start, synth_book
 
 X = Instrument(symbol="X", tick_size=Decimal("0.5"), lot_size=Decimal("0.01"))
+FIXTURE = [HealthCheck.function_scoped_fixture]  # The core stays the same for all examples.
 Share = float | Literal["proportional"]
 
 
@@ -70,12 +70,24 @@ def queue(share: Share = 0.0, delay_us: int = 0) -> L2ExecutionConfig:
 NAIVE = L2ExecutionConfig(fills=NaiveFills(kind="naive"))
 
 
+@pytest.fixture(params=["python", "cpp"], autouse=True)
+def core(request: pytest.FixtureRequest) -> Core:
+    """Every test here runs on both cores."""
+    if request.param == "cpp" and find_spec("evbt._core") is None:
+        pytest.skip("installed without a C++ compiler")
+    core: Core = request.param
+    Desk.core = core
+    return core
+
+
 class Desk:
     """A broker and its book, fed in the order the engine keeps: the broker first."""
 
+    core: Core = "python"
+
     def __init__(self, config: L2ExecutionConfig, *events: L2Event) -> None:
-        self.broker: L2Broker = BookBroker(config, [X])
-        self.book = L2Book()
+        self.broker, new_book = book_parts(self.core, config, [X])
+        self.book = new_book()
         self.feed(*events)
 
     def feed(self, *events: L2Event) -> list[tuple[int, int, float]]:
@@ -170,6 +182,49 @@ def test_one_change_can_show_two_trades_and_new_orders() -> None:
     desk.feed(trade(2, "sell", 99, 2), trade(2, "sell", 99, 4), level(2, "bid", 99, 7))
     desk.feed(level(3, "bid", 99, 4))
     assert desk.feed(trade(4, "sell", 99, 2)) == [(1, 1, 99)]
+
+
+def test_the_share_ahead_is_taken_after_the_trade() -> None:
+    desk = Desk(queue("proportional"), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 5, limit=99))
+    desk.feed(level(2, "bid", 99, 20))
+    # 8 of the 10 ahead trade, which leaves 2 of 12. Then 6 of the 12 are cancelled, so 1 of
+    # the 2. One change shows it all.
+    desk.feed(trade(3, "sell", 99, 8), level(3, "bid", 99, 6))
+    assert desk.feed(trade(4, "sell", 99, 2)) == [(1, 1, 99)]
+
+
+def test_a_snapshot_settles_the_trades_before_it() -> None:
+    desk = Desk(queue(share=1.0), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 5, limit=99))
+    desk.feed(level(2, "bid", 99, 20), trade(3, "sell", 99, 5), snapshot(3, bids=((99, 15),)))
+    # 5 are ahead and 10 behind. 3 of those ahead are cancelled.
+    desk.feed(level(4, "bid", 99, 12))
+    assert desk.feed(trade(5, "sell", 99, 3)) == [(1, 1, 99)]
+
+
+def test_trades_from_before_an_order_came_do_not_count_for_it() -> None:
+    desk = Desk(queue(share=1.0), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 3, limit=99))
+    # Two trades fill order 1, with more than the level showed. Then nobody of ours waits.
+    assert desk.feed(trade(2, "sell", 99, 12), trade(3, "sell", 99, 5)) == [(1, 2, 99), (1, 1, 99)]
+    desk.feed(level(4, "bid", 99, 4), level(5, "bid", 99, 20))
+    desk.broker.submit(order(5, 2, "buy", 5, limit=99))
+    # 20 are ahead and 10 join behind. Then 8 of those ahead are cancelled.
+    desk.feed(level(6, "bid", 99, 30), level(7, "bid", 99, 22))
+    assert desk.feed(trade(8, "sell", 99, 13)) == [(2, 1, 99)]
+
+
+def test_an_empty_level_settles_every_trade() -> None:
+    desk = Desk(queue(share=1.0), snapshot(1))
+    desk.broker.submit(order(1, 1, "buy", 50, limit=99))
+    # 25 lots trade where 10 were shown, and the level is gone.
+    desk.feed(trade(2, "sell", 99, 10), *[trade(2, "sell", 99, 5)] * 3, level(3, "bid", 99, 0))
+    assert desk.broker.cancel(1, 3)
+    desk.feed(level(4, "bid", 99, 20))
+    desk.broker.submit(order(4, 2, "buy", 5, limit=99))
+    desk.feed(level(6, "bid", 99, 30), level(7, "bid", 99, 22))
+    assert desk.feed(trade(8, "sell", 99, 13)) == [(2, 1, 99)]
 
 
 @pytest.mark.parametrize(
@@ -442,7 +497,7 @@ steps = st.lists(
 )
 
 
-@settings(max_examples=500, deadline=None)
+@settings(max_examples=500, deadline=None, suppress_health_check=FIXTURE)
 @given(
     first=st.integers(0, 15), lots=st.integers(1, 15), steps=steps, share=st.sampled_from([0, 1])
 )
@@ -485,7 +540,7 @@ def _without_last_other(line: str) -> str:
 # Against the naive model, on made-up streams
 
 
-@settings(max_examples=40, deadline=None)
+@settings(max_examples=40, deadline=None, suppress_health_check=FIXTURE)
 @given(
     seed=st.integers(0, 10**6),
     delay_us=st.sampled_from([0, 1_000, 300_000]),
@@ -510,7 +565,8 @@ def test_the_queue_never_fills_earlier_than_the_naive_model(
 
     def filled(config: L2ExecutionConfig) -> list[dict[int, Decimal]]:
         """Units filled per order so far, after every event."""
-        broker, book = BookBroker(config, [coin]), L2Book()
+        broker, new_book = book_parts(Desk.core, config, [coin])
+        book = new_book()
         so_far: dict[int, Decimal] = defaultdict(Decimal)
         history = []
         plans = sorted(enumerate(plan, start=1), key=lambda one: one[1][0])
