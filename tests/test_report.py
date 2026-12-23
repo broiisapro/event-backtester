@@ -219,6 +219,14 @@ def test_made_up_prices_are_labelled_before_anything_else(study: SavedStudy, pag
     assert body.index("Made-up prices.") < body.index("<h1>")
 
 
+def test_coin_metrics_gets_the_credit_its_licence_asks_for(study: SavedStudy) -> None:
+    data = FileData(kind="files", source="coinmetrics", granularity="1d", symbols=("AAA", "BBB"))
+    run = study.config.run.model_copy(update={"data": data})
+    text = text_of(render(replace(study, config=study.config.model_copy(update={"run": run}))))
+    assert "Coin Metrics community data" in text
+    assert "CC BY-NC 4.0" in text
+
+
 @pytest.mark.parametrize(("source", "labelled"), [("coinbase", False), ("synth", True)])
 def test_price_files_are_labelled_if_they_are_made_up(
     study: SavedStudy, source: Literal["coinbase", "synth"], labelled: bool
