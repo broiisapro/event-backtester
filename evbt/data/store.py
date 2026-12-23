@@ -98,11 +98,16 @@ def format_time(micros: int | None, *, day_only: bool = False) -> str:
     return f"{moment:%Y-%m-%d}" if day_only else f"{moment:%Y-%m-%d %H:%M}"
 
 
+def check_name(name: str) -> None:
+    """Raise ``StoreError`` unless ``name`` can be a folder or file name of ours."""
+    if not _NAME.fullmatch(name):
+        raise StoreError(f"not a usable name: {name!r}")
+
+
 def bars_path(source: str, granularity: str, symbol: str) -> str:
     """Where a file sits inside a data folder, which is also its name in the manifest."""
     for name in (source, granularity, symbol):
-        if not _NAME.fullmatch(name):
-            raise StoreError(f"not a usable name: {name!r}")
+        check_name(name)
     return f"bars/{source}/{granularity}/{symbol}.parquet"
 
 
@@ -137,9 +142,9 @@ def write_bars(
         downloaded_at=downloaded_at,
         asked_from=asked_from,
     )
-    _replace(root / key, content)
+    replace(root / key, content)
     manifest = msgspec.json.encode(_Manifest(files), order="sorted")
-    _replace(root / MANIFEST, msgspec.json.format(manifest, indent=2) + b"\n")
+    replace(root / MANIFEST, msgspec.json.format(manifest, indent=2) + b"\n")
     return root / key
 
 
@@ -208,7 +213,7 @@ def find_gaps(bars: pl.DataFrame, step: int) -> list[tuple[int, int]]:
     return [(first + step, after - step) for first, after in holes.iter_rows()]
 
 
-def _replace(path: Path, content: bytes) -> None:
+def replace(path: Path, content: bytes) -> None:
     """Write through a temporary file, so ``path`` is never left half written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
