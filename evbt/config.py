@@ -357,6 +357,9 @@ class L2RunConfig(_Settings):
     initial_cash: float = Field(default=1_000_000.0, gt=0)
     data: Annotated[SynthBookData | TardisData, Field(discriminator="kind")]
     execution: L2ExecutionConfig = L2ExecutionConfig()
+    core: Literal["python", "cpp"] = "python"
+    """What fills the orders and keeps the book. Both give the same results; ``cpp`` is faster
+    and needs the compiled part."""
     strategy: Annotated[ObiConfig | CustomStrategyConfig, Field(discriminator="name")]
     step_ms: int = Field(default=1000, gt=0)
     """Milliseconds between two calls of the strategy's ``on_bar``."""
