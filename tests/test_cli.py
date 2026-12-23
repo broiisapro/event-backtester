@@ -24,7 +24,23 @@ def test_help_and_version_work_without_any_other_module() -> None:
     assert result.exit_code == 0
     assert "backtest" in result.output
     result = runner.invoke(build_app(), ["--version"])
-    assert (result.exit_code, result.output.strip()) == (0, evbt.__version__)
+    assert (result.exit_code, result.stdout.strip()) == (0, evbt.__version__)
+
+
+def test_the_version_says_when_the_compiled_part_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(evbt, "compiled_part", lambda: ModuleType("evbt._core"))
+    assert runner.invoke(build_app(), ["--version"]).stderr == ""
+
+    def missing() -> ModuleType:
+        raise evbt.CompiledPartMissing
+
+    monkeypatch.setattr(evbt, "compiled_part", missing)
+    result = runner.invoke(build_app(), ["--version"])
+    assert (result.exit_code, result.stdout.strip()) == (0, evbt.__version__)
+    assert "without its compiled part" in result.stderr
+    assert "uv sync --reinstall-package evbt" in result.stderr
 
 
 def test_an_unknown_command_is_wrong_usage() -> None:

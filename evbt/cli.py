@@ -14,7 +14,7 @@ from typing import Annotated
 import polars as pl
 import typer
 
-from evbt import __version__
+import evbt
 from evbt.config import ConfigError, load_run
 from evbt.data.store import StoreError
 from evbt.runs import read_manifest, run_to_folder
@@ -39,7 +39,11 @@ def _load(name: str) -> ModuleType | None:
 
 def _show_version(wanted: bool) -> None:
     if wanted:
-        typer.echo(__version__)
+        typer.echo(evbt.__version__)
+        try:
+            evbt.compiled_part()
+        except evbt.CompiledPartMissing as missing:
+            typer.echo(f"Note: {missing}", err=True)
         raise typer.Exit
 
 
