@@ -145,7 +145,7 @@ The same events with the other settings, as lots filled after each of the three 
 | `queue`, `cancels_ahead: proportional` | 0 | 1 | 2 |
 | `queue`, `cancels_ahead: 0` | 0 | 0 | 1 |
 
-`tests/test_queue_model.py` runs this example and compares it with both tables.
+`tests/test_queue_model.py` plays this example and compares it with both tables.
 
 ### What the queue model leaves out
 
@@ -160,6 +160,8 @@ The same events with the other settings, as lots filled after each of the three 
 
 The order book and the rules that fill orders also exist in C++, in `cpp/`. Both versions give the same fills, to the last digit: inside them there are only whole ticks and lots, and `evbt/execution/cores.py` turns those into prices, sizes and fees with the same Python for both. `tests/test_cpp_core_parity.py` compares them on random streams.
 
+For a run, put `core: cpp` at the top level of its settings; the default is `core: python`. From Python, `book_parts` gives a broker and the books that go with it:
+
 ```python
 from decimal import Decimal
 
@@ -171,17 +173,17 @@ coin = Instrument(symbol="X", tick_size=Decimal("0.01"), lot_size=Decimal("0.000
 broker, new_book = book_parts("python", L2ExecutionConfig(delay_us=50_000), [coin])
 ```
 
-With `"cpp"` it gives the C++ versions. The broker and the books belong together, because the C++ broker only reads C++ books. If the package was installed without its compiled part, `"cpp"` raises `CompiledPartMissing`, which says how to add it.
+`"cpp"` instead of `"python"` gives the C++ versions. The broker and the books belong together, because the C++ broker only reads C++ books. If the package was installed without its compiled part, `"cpp"` raises `CompiledPartMissing`, which says how to add it.
 
 `evbt bench` in `evbt/execution/commands.py` times both on a made-up stream. This is what `uv run evbt bench --core cpp,python --repeats 20` gave on an Apple M5 that was busy with other work, in messages per second:
 
 | Test | C++ | Python | C++ is |
 |---|---|---|---|
-| Book and broker, no orders | 3,465,790 | 1,780,361 | 1.9 times as fast |
-| Book and broker, 2 orders waiting | 2,296,378 | 1,045,438 | 2.2 times as fast |
-| Whole run, one decision a second | 1,612,000 | 1,113,396 | 1.4 times as fast |
+| Book and broker, no orders | 3,086,252 | 1,792,941 | 1.7 times as fast |
+| Book and broker, 2 orders waiting | 2,110,857 | 970,243 | 2.2 times as fast |
+| Whole run, one decision a second | 1,242,970 | 845,559 | 1.5 times as fast |
 
-It isn't more because every message still passes through Python once, and in a whole run the strategy, the account and the loop are Python either way. The numbers move by a few tenths from one count to the next.
+It isn't more because every message still passes through Python once, and in a whole run the strategy, the account and the loop are Python either way. How busy the computer is matters: other measurements on it gave between 1.4 and 2.5 times.
 
 ## Moving the price against yourself
 
