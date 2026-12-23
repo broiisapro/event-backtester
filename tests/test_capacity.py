@@ -160,6 +160,13 @@ def asking(**changes: object) -> WalkForwardConfig:
     )
 
 
+def trending() -> dict[str, object]:
+    """The run of the small study, on made-up prices that trend, so that it earns something."""
+    settings = study_config().run.model_dump()
+    settings["data"]["trend"] = 0.9
+    return settings
+
+
 def run(config: WalkForwardConfig, folder: Path, *, data: Path | None = None) -> SavedStudy:
     folder.mkdir()
     file = folder / "asked.yaml"
@@ -183,6 +190,22 @@ def test_a_study_that_asks_gets_a_capacity(tmp_path: Path) -> None:
     without = run(study_config(), tmp_path / "without")
     assert without.capacity is None
     assert without.equity.equals(study.equity), "a capacity changes nothing else"
+
+
+def test_the_settings_of_the_estimate_are_used(tmp_path: Path) -> None:
+    sizes = []
+    for name, wanted in {
+        "one": {"impact": 1.0, "window_days": 20},
+        "strong": {"impact": 2.0, "window_days": 20},
+        "short": {"impact": 1.0, "window_days": 5},
+    }.items():
+        found = run(asking(run=trending(), capacity=wanted), tmp_path / name).capacity
+        assert found is not None
+        assert found.account is not None, found.reason
+        sizes.append(found.account)
+    one, strong, short = sizes
+    assert strong == pytest.approx(one / 4, rel=1e-6)
+    assert short != pytest.approx(one, rel=1e-3)
 
 
 def test_volumes_from_files_are_used_for_prices_without_any(tmp_path: Path) -> None:
