@@ -19,7 +19,7 @@ import polars as pl
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
-from evbt.config import WalkForwardConfig
+from evbt.config import SynthData, WalkForwardConfig
 from evbt.data import volume
 from evbt.data.store import StoreError
 from evbt.eval.metrics import bar_returns, sharpe_per_bar
@@ -77,9 +77,10 @@ def open_volumes(
     They come from the bars if those have a volume, and from the volume files of the same
     source in the data folder otherwise. ``StoreError`` if there are none.
     """
-    if not prices.bars["volume"].is_nan().all():
+    wanted = config.run.data
+    if isinstance(wanted, SynthData) or not prices.bars["volume"].is_nan().all():
         return volume.from_bars(prices.bars), None
-    source, symbols = config.run.data.source, config.run.data.symbols
+    source, symbols = wanted.source, wanted.symbols
     assert data is not None
     tables = [volume.read(data, source=source, symbol=symbol) for symbol in symbols]
     return pl.concat(tables), volume.data_hash(data, source=source, symbols=symbols)

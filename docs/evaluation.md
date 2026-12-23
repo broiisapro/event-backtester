@@ -161,6 +161,31 @@ The [full report](https://broiisapro.github.io/event-backtester/) is one file, a
 
 Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0. The results were worked out from it, and the licence's ban on commercial use holds for them too.
 
+## How much money could it hold?
+
+A large order moves the price against itself. In a small account that hardly matters, and in a large one it can take everything the strategy earns. The **capacity** is the account at which all costs together have taken half of the Sharpe ratio there was before any costs.
+
+A study works it out if its file asks for it:
+
+```yaml
+capacity:
+  impact: 1.0
+  window_days: 30
+```
+
+An order then costs, as a share of the price, on top of the study's other costs:
+
+`impact × volatility of one day × √(order ÷ volume of an average day)`
+
+Volume and volatility are those of the last `window_days` days before the order was sent. Volumes come with the prices, or from [volume files](data.md) in the same data folder.
+
+- **The trades stay as they were in the study.** Only their size follows the account, so a capacity needs no further run. The study itself doesn't charge this cost.
+- **The account is taken to stay the same size.** In the study it grows and shrinks, but then no single size would be the answer.
+- **It is found by search** between an empty account and the one at which costs eat the whole average return. The report shows the curve around it.
+- **Sometimes there is none:** if the strategy never traded, made nothing before costs, or loses half of its Sharpe ratio to the other costs alone. The report then says which, and names no number. The same goes for an order whose volume isn't known. Leaving it out would make it free.
+
+It is a rough estimate. The square root is a common rule, but `impact` isn't measured here, and it matters a lot: at twice the strength a quarter of the money is left. The capacity also takes the Sharpe ratio at face value. For a strategy that doesn't survive, it says how much money could be lost in the same way.
+
 ## Does waiting in the queue matter?
 
 A run on an order book can fill its limit orders in two ways. The simple one fills an order as soon as anything trades at its price. The other puts it at the back of the queue, behind everything already waiting there. `evbt compare` puts such runs side by side:
@@ -214,6 +239,7 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 | `evbt/eval/metrics.py` | `compute_metrics` and both intervals |
 | `evbt/eval/dsr.py` | `deflated_sharpe` |
 | `evbt/eval/study.py` | `save_study`, `load_study`, and `judge`, which gives the numbers for the verdict |
+| `evbt/eval/capacity.py` | `estimate`: the account at which costs take half the Sharpe ratio |
 | `evbt/eval/compare.py` | `compare`: order-book runs side by side |
 | `evbt/eval/commands.py` | `evbt walkforward` and `evbt compare` |
 | `evbt/report/verdict.py` | `decide`: the rule above |
