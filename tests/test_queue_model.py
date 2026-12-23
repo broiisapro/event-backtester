@@ -1,6 +1,7 @@
 """Fills from an order book: the delay, the queue, and the naive model beside it."""
 
 import datetime as dt
+import re
 from collections import defaultdict
 from decimal import Decimal
 from importlib.util import find_spec
@@ -351,24 +352,39 @@ def test_the_worked_example_on_the_execution_page(
     assert f"| {name} | {' | '.join(map(str, filled))} |" in PAGE
 
 
-@pytest.mark.parametrize("ahead", [5, 3, 2, 0])
-def test_the_place_in_the_queue_on_the_execution_page(ahead: int) -> None:
-    """The place shows by trading all that is ahead, which gives nothing, and one lot more."""
-    desk = Desk(queue("proportional"), snapshot(1, bids=((200, 5),), asks=((202, 5),)))
-    desk.broker.submit(order(1, 1, "buy", 2, limit=200))
-    steps: list[tuple[int, list[L2Event]]] = [
-        (5, [level(2, "bid", 200, 8)]),
-        (3, [trade(3, "sell", 200, 2), level(3, "bid", 200, 6)]),
-        (2, [level(4, "bid", 200, 4)]),
-        (0, [trade(5, "sell", 200, 3), level(5, "bid", 200, 1)]),
+def test_the_first_table_of_the_worked_example() -> None:
+    """Trading all that's ahead gives us nothing, and one lot more fills us."""
+    table = PAGE.split("| What happens at 100.00 |")[1].split("\n\n")[0].splitlines()[2:]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in table]
+    events: list[tuple[str, list[L2Event]]] = [
+        ("Our order arrives", []),
+        ("Others add 3 lots", [level(2, "bid", 200, 8)]),
+        ("2 lots trade", [trade(3, "sell", 200, 2), level(3, "bid", 200, 6)]),
+        ("2 lots are cancelled", [level(4, "bid", 200, 4)]),
+        ("3 lots trade", [trade(5, "sell", 200, 3), level(5, "bid", 200, 1)]),
+        ("1 lot trades", [trade(6, "sell", 200, 1), level(6, "bid", 200, 0)]),
     ]
-    for ahead_then, events in steps:
-        desk.feed(*events)
-        if ahead_then == ahead:
-            break
-    if ahead:
-        assert desk.feed(trade(9, "sell", 200, ahead)) == []
-    assert desk.feed(trade(9, "sell", 200, 1)) == [(1, 1, 200)]
+    assert [row[0] for row in rows] == [what for what, _ in events]
+    left = 2
+    for i, (_, shows, ahead, we_get) in enumerate(rows):
+        desk = Desk(queue("proportional"), snapshot(1, bids=((200, 5),), asks=((202, 5),)))
+        desk.broker.submit(order(1, 1, "buy", 2, limit=200))
+        got = [sum(fill[1] for fill in desk.feed(*new)) for _, new in events[: i + 1]]
+        assert desk.book.size_at("bid", 200) == int(shows)
+        assert got[-1] == int(we_get or 0)
+        left -= got[-1]
+        in_front = int(ahead.split("=")[-1])
+        if in_front:
+            assert desk.feed(trade(9, "sell", 200, in_front)) == []
+        assert desk.feed(trade(9, "sell", 200, 1)) == ([(1, 1, 200)] if left else [])
+
+
+def test_the_python_on_the_execution_page_runs(core: Core) -> None:
+    blocks = re.findall(r"```python\n(.*?)```", PAGE, re.DOTALL)
+    assert len(blocks) == 2
+    assert sum('"python"' in block for block in blocks) == 1
+    for block in blocks:
+        exec(block.replace('"python"', f'"{core}"'), {})
 
 
 # Delay, arrival and cancelling
