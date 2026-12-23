@@ -129,12 +129,15 @@ def test_a_folder_changed_afterwards_is_noticed(folders: list[Path], tmp_path: P
 # Comparing
 
 
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [({"seed": 8}, "seed"), ({"execution": {"delay_us": 0}}, "execution.delay_us")],
+)
 def test_runs_that_differ_in_more_than_the_fills_are_refused(
-    folders: list[Path], tmp_path: Path
+    folders: list[Path], tmp_path: Path, changes: dict[str, object], named: str
 ) -> None:
-    other = config(QUEUES[0], seed=8)
-    run_to_folder(other, tmp_path / "other")
-    with pytest.raises(CompareError, match="seed"):
+    run_to_folder(config(QUEUES[0], **changes), tmp_path / "other")
+    with pytest.raises(CompareError, match=named):
         compare([folders[0], tmp_path / "other"])
 
 
