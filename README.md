@@ -4,7 +4,7 @@ event-backtester is a backtesting engine built like trading infrastructure: one 
 
 ## The result: it doesn't survive
 
-The study asks whether following trends on four coins (BTC, ETH, LTC and BCH) earns more than it costs. On the years its settings weren't chosen on, January 2019 to November 2026, it lost money.
+The reference study asks whether following trends on four coins (BTC, ETH, LTC and BCH) earns more than it costs. On the years its settings weren't chosen on, January 2019 to November 2026, it lost money.
 
 | At 10 basis points per side | |
 |---|---|
@@ -22,6 +22,10 @@ The study asks whether following trends on four coins (BTC, ETH, LTC and BCH) ea
 Costs aren't the reason: even without any, the Sharpe ratio is 0.02. The settings, the costs and the rule for the verdict were fixed in [configs/preregistered.yaml](configs/preregistered.yaml), under the tag `preregistered-v1`, before the study was run on real prices. It was run once for the result.
 
 [What the result means and what it doesn't](docs/evaluation.md#the-result) · [The full report](https://broiisapro.github.io/event-backtester/)
+
+### A second study, sharing the risk, doesn't survive either
+
+It holds the same coins with an equal share of the risk in each, and never sells them short. Its Sharpe ratio is 0.66 a year, but the 95 % interval still includes zero: −0.04 to 1.36 by Lo's formula, −0.09 to 1.39 by the block bootstrap. It was written after the first result was known, on the same prices, and it only holds coins that were known to have risen. [What else speaks against it](docs/evaluation.md#a-second-study-sharing-the-risk) · [The full report](https://broiisapro.github.io/event-backtester/portfolio/)
 
 ## On an order book, waiting your turn halves the fills
 
@@ -56,6 +60,7 @@ flowchart LR
 - **A place in the queue.** On an order book, an order starts behind everything already waiting at its price, and only trades and cancellations ahead of it move it forward.
 - **The books balance.** Cash and positions are kept in exact decimals and checked on every bar.
 - **Settings are judged on prices they weren't chosen on**, and the more settings were tried, the higher the bar.
+- **Size has a price.** A study can estimate its [capacity](docs/evaluation.md#how-much-money-could-it-hold), the account at which costs, with what large orders do to the price, take half of the Sharpe ratio.
 
 The order book and its fills exist twice, in Python and in C++. Both give the same results, and [C++ is faster](docs/execution.md#the-same-in-c).
 
@@ -95,7 +100,13 @@ uv run evbt walkforward configs/preregistered.yaml --data data/study --out runs/
 uv run evbt report runs/study --out runs/study.html
 ```
 
-The numbers come out the same as long as Coin Metrics hasn't corrected any of the prices since. The report shows a hash of the prices to compare.
+The numbers come out the same as long as Coin Metrics hasn't corrected any of the prices since. The report shows a hash of the prices to compare. The second study also needs the daily volumes:
+
+```sh
+uv run evbt data fetch coinmetrics-volume --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --end 2026-12-02 --out data/study
+uv run evbt walkforward configs/portfolio_rp.yaml --data data/study --out runs/portfolio
+uv run evbt report runs/portfolio --out runs/portfolio.html
+```
 
 ## Limits
 
@@ -104,6 +115,7 @@ The numbers come out the same as long as Coin Metrics hasn't corrected any of th
 - There is one price a day, and every trade comes a day after its decision.
 - Selling short costs nothing extra here. In reality it does.
 - 10 basis points per side is what a large account pays. Small ones pay several times that.
+- How strongly a large order moves the price is an assumption, and exchanges report the volumes themselves. So a capacity is a rough guess.
 - On an order book, others trade as if your order weren't there. How many of the cancelled orders were ahead of yours isn't in the data, so it is a setting.
 
 The pages below list more, each for its own part.
@@ -116,4 +128,4 @@ The pages below list more, each for its own part.
 - [Execution and accounts](docs/execution.md): when an order fills, what it costs, and how the account keeps track
 - [Evaluation](docs/evaluation.md): how a study is run and judged, with every formula and its source
 
-The code is under the [MIT licence](LICENSE). Price data: Coin Metrics community data (coinmetrics.io), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). The results were worked out from it, so its ban on commercial use holds for them too.
+The code is under the [MIT licence](LICENSE). Price and volume data: Coin Metrics community data (coinmetrics.io), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). The results were worked out from it, so its ban on commercial use holds for them too.
