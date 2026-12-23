@@ -138,11 +138,11 @@ A first version of the file named Coinbase as the source. Its terms don't allow 
 
 Its known weaknesses are in the file, and the report prints them. The main ones: the coins were picked knowing that they lasted, how they moved was known, and eight years can only confirm a Sharpe ratio of about 0.7 or more.
 
-It is run once, and the result is published whatever it says. If a mistake in the code forces a second run, both are published, with the reason.
+It is run once for the result, which is published whatever it says. If a mistake in the code ever changes the numbers, both results are published, with the reason.
 
 ### The result
 
-**The strategy doesn't survive.** None of the three checks holds. It was run once, on 22 December 2026, with the code of the tagged commit.
+**The strategy doesn't survive.** None of the three checks holds. It was run once for the result, on 22 December 2026, with the code of the tagged commit. It has been repeated since, to check that anyone can do it: the same settings and the same prices gave the same numbers. Repeats like that are not new attempts, because nothing is chosen again.
 
 | Test parts joined, 10 basis points per side | |
 |---|---|
