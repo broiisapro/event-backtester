@@ -23,6 +23,7 @@ Run it again and it asks only for what's missing: what comes after the last bar,
 | `missing` | Periods without a bar | 0 |
 | `zero volume` | Bars in which nothing traded | 0 |
 | `volume not known` | The source has no volumes | 0 |
+| `ends on` | The file stops before others of its source and bar length | 0 |
 | `close up`, `close down` | A close more than 40 % from the one before | 0 |
 
 A folder with no price files also gives exit code 1. A folder that passes ends with its data hash.
@@ -114,7 +115,7 @@ uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --
 
 This reads `PriceUSD` from Coin Metrics' community API, which needs no key. It asks at most 10 times in 6 seconds and takes `--end` like the Coinbase download. Each run replaces the whole file, so corrections to past prices arrive with it. If the answer has fewer bars than the file, the file is kept.
 
-- **One price a day.** `open`, `high`, `low` and `close` are all the price at the end of the day. A bar can't show what happened within the day, and an order decided at one midnight trades at the price of the next.
+- **One price a day.** `open`, `high`, `low` and `close` are all the price at the end of the day. A bar can't show what happened within the day, and an order decided at one midnight trades at the price of the next. A run records such a fill at the bar's opening time, but the price is the one from the bar's end, a day later.
 - **No volume.** It is `NaN`. Anything that limits or prices an order by volume needs another source.
 - **What the price is.** Coin Metrics computes it from trades on several exchanges over 61 one-minute intervals ([methodology](https://kb.talostrading.com/coinmetrics/coin-metrics-prices/methodologies/coin-metrics-prices-methodology.md), [PriceUSD](https://kb.talostrading.com/coinmetrics/network-data/network-data-overview/market/price.md)). Nobody can trade at exactly that price.
 - **When it is known.** The last of those intervals is the minute after midnight, and publication can take five minutes. A bar ends at midnight, so its price shows up that much early. Nothing can gain from it, since the next trade is a day later. A day is stored once it is five minutes old.
