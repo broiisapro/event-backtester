@@ -108,6 +108,8 @@ def _check_file(root: Path, key: str, entry: store.FileEntry | None) -> Report:
     else:
         notes = gap_lines(bars, step)
 
+    if bars["volume"].is_nan().all():
+        notes.append("volume not known")
     empty = bars.filter(pl.col("volume") == 0)["ts_open"]
     if len(empty):
         days = ", ".join(when(ts, step) for ts in empty[:_LISTED])
