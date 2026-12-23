@@ -87,6 +87,10 @@ def _compare(
         list[Path],
         typer.Argument(exists=False, file_okay=False, help="Folders of two or more runs."),
     ],
+    data: Annotated[
+        Path | None,
+        typer.Option(help="Folder with the recorded order books, if the runs used any."),
+    ] = None,
 ) -> None:
     """Compare order-book runs that differ only in how their orders fill.
 
@@ -97,8 +101,11 @@ def _compare(
         typer.echo("Error: give at least two runs to compare", err=True)
         raise typer.Exit(2)
     try:
-        rows = compare(runs)
+        rows = compare(runs, data=data)
     except (CompareError, ConfigError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
+    except StoreError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
     typer.echo(to_markdown(rows))

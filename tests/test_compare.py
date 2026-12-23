@@ -1,5 +1,6 @@
 """Order-book runs are compared on the same footing, with numbers worked out by hand."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -10,8 +11,11 @@ from typer.testing import CliRunner
 from evbt.cli import build_app
 from evbt.config import L2RunConfig, load_config
 from evbt.eval.compare import CompareError, Middles, compare, fill_quality, replay, to_markdown
+from evbt.events import Instrument, TradePrint
 from evbt.runs import run_to_folder
 from evbt.schemas import TRADES
+from evbt.synth import synth_book
+from tests.test_data_l2 import DAY, EXCHANGE, MIDNIGHT, as_row, save
 
 CONFIGS = Path(__file__).parent.parent / "configs"
 SECOND = 1_000_000
@@ -166,6 +170,41 @@ def test_the_command_prints_the_table(folders: list[Path]) -> None:
     assert to_markdown(compare(folders)) in output
     for words in ("Orders sent", "Share filled", "Gain", "after 10 s"):
         assert words in output
+
+
+def test_recorded_books_are_compared_with_their_data_folder(tmp_path: Path) -> None:
+    # Made-up messages, in files as a recording has them.
+    instrument = Instrument(symbol="BTCUSD", tick_size=Decimal("0.01"), lot_size=Decimal("1E-8"))
+    book: list[str] = []
+    trades: list[str] = []
+    for event in synth_book(instrument, MIDNIGHT, 600, 7):
+        (trades if isinstance(event, TradePrint) else book).extend(as_row(event, instrument))
+    data = tmp_path / "data"
+    save(data, book, trades, hours=1)
+    recorded = {"kind": "tardis", "exchange": EXCHANGE, "symbol": "BTCUSD", "date": DAY}
+    runs = []
+    for i, how in enumerate([NAIVE, QUEUES[0]]):
+        settings = config(how).model_dump() | {"data": recorded}
+        runs.append(tmp_path / str(i))
+        run_to_folder(L2RunConfig.model_validate(settings), runs[-1], data=data)
+    code, output = evbt("compare", *runs, "--data", data)
+    assert code == 0, output
+    naive, queued = compare(runs, data=data)
+    assert naive.quality.share_filled > queued.quality.share_filled > 0
+    code, output = evbt("compare", *runs)
+    assert code == 2
+    assert "data folder" in output
+
+
+def test_the_published_table_is_what_the_command_prints(tmp_path: Path) -> None:
+    page = CONFIGS.parent / "docs" / "results" / "order-book-made-up.md"
+    base = load_config(CONFIGS / "obi_queue.yaml", L2RunConfig).model_dump()
+    runs = []
+    for i, how in enumerate([NAIVE, *QUEUES]):
+        base["execution"]["fills"] = how
+        runs.append(tmp_path / str(i))
+        run_to_folder(L2RunConfig.model_validate(base), runs[-1])
+    assert to_markdown(compare(runs)) in page.read_text(encoding="utf-8")
 
 
 def test_the_command_says_what_is_wrong(folders: list[Path], tmp_path: Path) -> None:
