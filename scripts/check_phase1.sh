@@ -2,8 +2,8 @@
 # Clones the repository into a temporary folder and tries everything phase 1 promises there.
 #
 #   scripts/check_phase1.sh             made-up prices only
-#   scripts/check_phase1.sh --network   also downloads real prices from Coinbase and, if the
-#                                       study has been tagged, runs it on them
+#   scripts/check_phase1.sh --network   also downloads the study's real prices from Coin
+#                                       Metrics and, if it has been tagged, runs the study
 #   scripts/check_phase1.sh --from X    clones X (a folder or an address) instead of this copy
 #
 # Only what is committed is checked. One line per step: PASS, FAIL or SKIP. The exit code is
@@ -57,7 +57,7 @@ from pathlib import Path
 
 page = Path(sys.argv[1]).read_text()
 assert "Deflated Sharpe" in page, "no deflated Sharpe ratio"
-rows = {float(n) for n in re.findall(r'<th scope="row">([\d.]+) bps</th>', page)}
+rows = {float(n) for n in re.findall(r'<th scope="row">([\d.]+) bps(?: \(this study\))?</th>', page)}
 missing = {0, 5, 10, 20, 50} - rows
 assert not missing, f"no cost table rows for {sorted(missing)} bps"
 PY
@@ -101,13 +101,13 @@ else
   skip "the study is unchanged since it was tagged" "there is no tag $tag yet"
 fi
 if [ $network = yes ]; then
-  step "download daily prices from Coinbase" uv run evbt data fetch coinbase \
-    --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --out data/
+  step "download the study's prices from Coin Metrics" uv run evbt data fetch coinmetrics \
+    --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --end 2026-12-02 --out data/study
 else
-  skip "download daily prices from Coinbase" "needs --network"
+  skip "download the study's prices from Coin Metrics" "needs --network"
 fi
 if [ $network = yes ] && [ $tagged = yes ]; then
-  step "the study on real prices" uv run evbt walkforward configs/preregistered.yaml --data data/ --out runs/wf
+  step "the study on real prices" uv run evbt walkforward configs/preregistered.yaml --data data/study --out runs/wf
   step "its report" uv run evbt report runs/wf --out reports/tsmom.html
   step "the report has the deflated Sharpe ratio and all cost levels" report_complete reports/tsmom.html
 else

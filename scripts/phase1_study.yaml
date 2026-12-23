@@ -1,4 +1,5 @@
 # A small walk-forward on made-up prices, run by check_phase1.sh. Its result means nothing.
+# Its costs add up to 10 basis points, one of the levels below, as in the real study.
 run:
   seed: 7
   data:
@@ -8,8 +9,8 @@ run:
     days: 2000
     trend: 0.5
   costs:
-    half_spread_bps: 2
-    slippage: {kind: fixed, bps: 2}
+    half_spread_bps: 1
+    slippage: {kind: fixed, bps: 1}
     fee_bps: 8
   strategy: {name: tsmom, lookback: 90}
 grid: {lookback: [30, 90]}
