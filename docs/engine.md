@@ -13,7 +13,7 @@ That config makes its own prices from a seed, so there's nothing to download. Th
 | Option | Meaning |
 |---|---|
 | `--out` | Folder for the results. Tables already in it are replaced |
-| `--data` | Folder with the price files, for settings that use `kind: files` |
+| `--data` | Folder with the downloaded files, for settings that use `kind: files` or `kind: tardis` |
 | `--start` | First day to trade. Earlier bars are only read, to warm signals up |
 | `--end` | The day after the last one |
 
@@ -209,11 +209,28 @@ strategy:
 
 It sends a new order every second, and each one goes to the back of the queue. `OrderBookImbalance` shows how to leave an order where it is.
 
+### A recorded order book
+
+A run can also use an order book that was recorded on an exchange. Fetch its files first, see [recorded order books](data.md#recorded-order-books), and read there which exchanges' terms allow what you have in mind. Then name them in the config:
+
+```yaml
+data:
+  kind: tardis
+  exchange: EXCHANGE
+  symbol: SYMBOL
+  date: 2026-11-01
+  start_hour: 0
+  hours: 1
+  tick_size: 0.01
+  lot_size: 0.00000001
+```
+
+`tick_size` is the smallest step of the price on that market, and `lot_size` that of the size. Give the run the folder with the files: `--data data/l2`. To repeat a run from its manifest, give the folder again. The hash covers the two files of that symbol and day, so other files next to them don't matter, but fetching more hours of the same day does.
+
 ## Known limits
 
 - On bars, nothing is known about the order of prices within a bar.
 - On an order book, our orders don't change what others do. Large ones would, in a real market.
-- Only made-up order books can be used so far, not recorded ones.
 - A strategy can cancel an order, but not list the ones it has waiting.
 - Everything is in USD, and prices are taken as the source adjusts them.
 - Short positions pay no borrowing cost, and there is no margin call. Once equity is zero or less, everything is closed and the run stops trading, but by then it can be below zero.

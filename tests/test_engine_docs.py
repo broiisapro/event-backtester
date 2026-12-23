@@ -6,11 +6,12 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from evbt.book.l2 import L2Book
 from evbt.cli import _run, build_app
-from evbt.config import L2ExecutionConfig
+from evbt.config import L2ExecutionConfig, TardisData
 from evbt.engine_l2 import replay_books
 from evbt.events import BookSnapshot, FillEvent, Instrument
 from evbt.execution.l2_broker import BookBroker
@@ -99,6 +100,11 @@ def test_the_order_book_strategy_on_the_engine_page_runs(
     assert result.exit_code == 0, result.output
     trades = read_tables(tmp_path / "out").trades
     assert set(trades["side"]) == {"buy", "sell"}
+
+
+def test_the_settings_for_a_recorded_book_on_the_engine_page_are_right() -> None:
+    data = yaml.safe_load(blocks("engine.md", "yaml")[2])["data"]
+    assert TardisData.model_validate(data).model_dump().keys() == data.keys(), "none left out"
 
 
 def test_the_order_book_example_on_the_architecture_page_is_right() -> None:

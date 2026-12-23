@@ -17,6 +17,7 @@ from evbt import schemas
 from evbt.config import ConfigError, FileData, L2RunConfig, RunConfig, TardisData, config_hash
 from evbt.data import store
 from evbt.data.handler import BarHandler
+from evbt.data.l2_handler import TardisBookHandler
 from evbt.engine import RunResult, run_backtest
 from evbt.engine_l2 import run_books
 from evbt.events import Instrument
@@ -76,11 +77,20 @@ def open_prices(config: RunConfig, data: Path | None = None) -> Prices:
     return Prices(bars, None)
 
 
-def open_books(config: L2RunConfig) -> L2Handler:
-    """A fresh handler for the order books a config asks for, for one run."""
+def open_books(config: L2RunConfig, data: Path | None = None) -> L2Handler:
+    """A fresh handler for the order books a config asks for, for one run.
+
+    ``data`` is the folder a recorded book was fetched into. Made-up books don't need
+    one. ``ConfigError`` if it's needed and missing, ``StoreError`` if a file can't be
+    trusted.
+    """
     wanted = config.data
     if isinstance(wanted, TardisData):
-        raise ConfigError("recorded order books can't be read yet, only made-up ones")
+        if data is None:
+            raise ConfigError(
+                "these settings read a recorded order book, so a data folder is needed"
+            )
+        return TardisBookHandler(wanted, data)
     instrument = Instrument(
         symbol=wanted.symbol, tick_size=wanted.tick_size, lot_size=wanted.lot_size
     )
@@ -116,14 +126,15 @@ def run_to_folder(
             raise ConfigError(
                 "a run on order books has no start or end; its data settings say when"
             )
-        result = run_books(config, open_books(config))
+        books = open_books(config, data)
+        if isinstance(books, TardisBookHandler):
+            data_hash = books.data_hash
+        _check_hash(data_hash, expected_data_hash)
+        result = run_books(config, books)
     else:
         prices = open_prices(config, data)
         data_hash = prices.data_hash
-        if expected_data_hash is not None and data_hash != expected_data_hash:
-            raise store.StoreError(
-                f"the prices have changed: their hash is {data_hash}, not {expected_data_hash}"
-            )
+        _check_hash(data_hash, expected_data_hash)
         _check_volumes(config, prices.bars)
         result = run_backtest(config, prices.handler(), start=start, end=end)
     (folder / MANIFEST).unlink(missing_ok=True)
@@ -131,6 +142,11 @@ def run_to_folder(
     manifest = describe_run(config, data_hash, start=start, end=end)
     (folder / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
     return result
+
+
+def _check_hash(found: str | None, expected: str | None) -> None:
+    if expected is not None and found != expected:
+        raise store.StoreError(f"the prices have changed: their hash is {found}, not {expected}")
 
 
 def _check_volumes(config: RunConfig, bars: pl.DataFrame) -> None:
