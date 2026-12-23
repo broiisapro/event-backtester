@@ -184,6 +184,31 @@ def test_made_up_price_files_can_be_used_in_a_run(tmp_path: Path) -> None:
     assert read_tables(tmp_path / "out").equity.height == 120
 
 
+def test_a_volume_limit_needs_prices_with_a_volume(tmp_path: Path) -> None:
+    config, _ = file_config(tmp_path)
+    raw = config.model_dump(mode="json")
+    raw["data"]["source"] = "coinmetrics"
+    raw["costs"]["max_participation"] = 0.1
+    data, out = tmp_path / "unknown-volume", tmp_path / "out"
+    bars = open_prices(fake_config(days=120)).bars.with_columns(volume=pl.lit(float("nan")))
+    for symbol in config.data.symbols:
+        store.write_bars(
+            data, bars.filter(symbol=symbol), source="coinmetrics", granularity="1d", symbol=symbol
+        )
+    path = tmp_path / "limited.yaml"
+    path.write_text(json.dumps(raw))
+    code, output = evbt("run", path, "--data", data, "--out", out)
+    assert code == 2
+    (line,) = output.strip().splitlines()
+    assert line.startswith("Error: costs.max_participation")
+    assert not out.exists()
+
+    raw["costs"]["max_participation"] = None
+    path.write_text(json.dumps(raw))
+    code, output = evbt("run", path, "--data", data, "--out", out)
+    assert code == 0, output
+
+
 def test_a_repeat_stops_if_the_prices_have_changed(tmp_path: Path) -> None:
     config, data = file_config(tmp_path)
     path = settings_file(tmp_path, config)
