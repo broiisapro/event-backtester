@@ -1,13 +1,16 @@
 """The data page's example and offline commands run, and it names every data module."""
 
+import datetime as dt
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
 from evbt.cli import build_app
+from tests.test_data_l2 import DAY, save, snapshot
 
 ROOT = Path(__file__).parent.parent
 PAGE = (ROOT / "docs" / "data.md").read_text()
@@ -19,12 +22,29 @@ def test_every_data_module_is_on_the_page() -> None:
         assert f"`evbt/data/{path.name}`" in PAGE
 
 
-def test_the_python_example_runs(capsys: pytest.CaptureFixture[str]) -> None:
-    examples = [body for kind, body in BLOCKS if kind == "python"]
+def python_example(holding: str) -> str:
+    (example,) = [body for kind, body in BLOCKS if kind == "python" and holding in body]
+    return example
 
-    exec(examples[0], {})
+
+def test_the_python_example_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    exec(python_example("synth_bars"), {})
 
     assert capsys.readouterr().out == "('AAA', 'BBB') 5\n"
+
+
+def test_the_order_book_example_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Made-up files where the download command on the page would put real ones.
+    day = dt.date(2026, 11, 1)
+    folder = tmp_path / "data" / "l2"
+    later = (day - DAY).days * 86_400_000_000
+    save(folder, snapshot(later + 5), [], exchange="gemini", date=day, hours=1)
+    monkeypatch.chdir(tmp_path)
+    found: dict[str, Any] = {}
+
+    exec(python_example("TardisBookHandler"), found)
+
+    assert found["handler"].now is not None
 
 
 def test_the_commands_that_need_no_network_run(
