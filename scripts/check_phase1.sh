@@ -10,7 +10,10 @@
 # 1 if any step fails. The clone is deleted at the end, unless something failed.
 set -uo pipefail
 
-source_repo=$(cd "$(dirname "$0")/.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/check_lib.sh
+. "$here/check_lib.sh"
+source_repo=$(dirname "$here")
 network=no
 while [ $# -gt 0 ]; do
   case $1 in
@@ -21,34 +24,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/evbt-phase1.XXXXXX")
-passed=0 failed=0 skipped=0
 tag=preregistered-v1
-
-step() { # step "what it shows" command...
-  local name=$1 log; shift
-  log=$work/$((passed + failed + 1)).log
-  if "$@" >"$log" 2>&1; then
-    passed=$((passed + 1)); echo "PASS  $name"
-  else
-    failed=$((failed + 1)); echo "FAIL  $name"; tail -n 15 "$log" | sed 's/^/        /'
-  fi
-}
-skip() { skipped=$((skipped + 1)); echo "SKIP  $1: $2"; }
-
-tables_written() { for t in equity trades ledger; do test -s "$1/$t.parquet" || return 1; done; }
-
-adds_up() {
-  uv run python - "$1" <<'PY'
-import sys
-from pathlib import Path
-from evbt.runs import read_manifest, read_tables
-from tests.support.checks import assert_adds_up
-
-folder = Path(sys.argv[1])
-assert_adds_up(read_tables(folder), read_manifest(folder / "manifest.json").config.initial_cash)
-PY
-}
 
 report_complete() {
   uv run python - "$1" <<'PY'
@@ -74,9 +50,7 @@ named_tests=(
   tests/test_data.py::test_asset_not_in_universe_before_first_bar
 )
 
-step "a fresh clone" git clone --quiet "$source_repo" "$work/clone"
-cd "$work/clone" 2>/dev/null || { echo "Nothing to check without a clone."; exit 1; }
-step "install from the lock file" uv sync --frozen
+clone_and_install "$source_repo" phase1
 step "the example of the .env file is there" cp .env.example .env
 step "ruff" uv run ruff check .
 step "mypy" uv run mypy evbt
@@ -114,7 +88,4 @@ else
   skip "the study on real prices, and its report" "needs --network and the tag $tag"
 fi
 
-echo
-echo "$passed passed, $failed failed, $skipped skipped"
-if [ $failed -gt 0 ]; then echo "The clone and the logs are in $work"; exit 1; fi
-cd / && rm -rf "$work"
+finish
