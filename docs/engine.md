@@ -23,7 +23,7 @@ The manifest has the settings in it, so it can repeat its own run:
 uv run evbt run runs/synth/manifest.json --out runs/again
 ```
 
-The tables come out identical, byte for byte, with the same code and package versions. If the price files have changed since, the run stops and says so.
+The tables come out identical, byte for byte, with the same code and package versions. If the price files have changed since, the run stops and says so. The hash covers the whole data folder, so adding, removing or updating any price file in it, even one the run doesn't use, stops a repeat. Give a study a folder of its own; see [price data](data.md#a-folder-for-each-study).
 
 The exit code is 0 when the run worked, 1 when it failed and 2 when the settings or the options are wrong.
 
