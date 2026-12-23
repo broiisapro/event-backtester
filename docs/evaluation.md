@@ -187,6 +187,8 @@ A run's folder doesn't have the orders that never filled, nor the prices after a
 
 How cancellations ahead of an order shorten its queue isn't known from the data. `cancels_ahead` in the settings goes from 0, where all of them are behind it, to 1, where all are ahead. A result that only holds for one of these values isn't a result.
 
+Part of the gap between 0 and 1 can come from the order of the messages instead of real cancellations. A trade and the change it makes to the book are two messages. If another change at that price comes between them, or the change comes first, some lots are taken off the queue twice and the order fills too early. More rarely one fills too late. That hardly matters at 0 and matters most at 1. The [page on execution](execution.md) says how the two messages are matched.
+
 One hour of one asset can show that the way orders fill matters. It can't show that a strategy makes money, or how large the difference is on another day.
 
 ## What a study leaves behind
