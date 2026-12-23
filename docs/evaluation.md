@@ -140,6 +140,27 @@ Its known weaknesses are in the file, and the report prints them. The main ones:
 
 It is run once, and the result is published whatever it says. If a mistake in the code forces a second run, both are published, with the reason.
 
+### The result
+
+**The strategy doesn't survive.** None of the three checks holds. It was run once, on 22 December 2026, with the code of the tagged commit.
+
+| Test parts joined, 10 basis points per side | |
+|---|---|
+| Sharpe ratio a year | −0.02 |
+| 95 % interval | −0.72 to 0.68 by Lo's formula, −0.76 to 0.76 by the bootstrap |
+| Deflated Sharpe ratio | 0.05, and more than 0.95 was needed |
+| Total return | −13.2 %, or −1.8 % a year |
+| Largest drawdown | 42.0 % |
+
+- **Costs aren't the reason.** Without any, the Sharpe ratio would have been 0.02. At 50 basis points it's −0.16.
+- **What looked good on the past didn't last.** The chosen settings had Sharpe ratios between 0.49 and 2.08 on the years they were chosen on. In the test parts that followed, five of the eight lost money.
+- **One setting did better over the whole test period**: 30 days back and none skipped, with 0.78. That is known only afterwards, which is why it isn't the result. From 12 settings without any skill, the best would be expected at about 0.55.
+- **It doesn't prove that there's no effect.** The intervals are wide, and a small real one would not have shown.
+
+The [full report](results/index.html) is one file to download and open in a browser. [Its manifest](results/manifest.json) has the hashes of the study file and of the prices, and the version of every package. The prices themselves are not in this repository.
+
+Price data: Coin Metrics community data (coinmetrics.io), CC BY-NC 4.0. The results were worked out from it, and the licence's ban on commercial use holds for them too.
+
 ## What a study leaves behind
 
 | File | What is in it |

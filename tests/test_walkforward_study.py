@@ -1,6 +1,7 @@
 """The reference study is fixed, and it runs from its file."""
 
 import datetime as dt
+import json
 from pathlib import Path
 
 import polars as pl
@@ -38,6 +39,13 @@ def test_the_study_file_never_changes() -> None:
     assert file_hash(STUDY.read_bytes()) == (
         "b52752820d9e07adefda0ad96e2336a54884cca234a21c9f528d6232269ddc81"
     )
+
+
+def test_the_published_result_comes_from_this_study() -> None:
+    results = STUDY.parent.parent / "docs" / "results"
+    study = file_hash(STUDY.read_bytes())
+    assert json.loads((results / "manifest.json").read_text())["study_sha256"] == study
+    assert study in (results / "index.html").read_text(encoding="utf-8")
 
 
 def test_the_study_is_the_one_described(config: WalkForwardConfig) -> None:
