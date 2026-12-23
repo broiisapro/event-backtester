@@ -6,6 +6,8 @@ import polars as pl
 import pytest
 from typer.testing import CliRunner
 
+import evbt.cli
+from evbt import CompiledPartMissing
 from evbt.cli import build_app
 from evbt.config import ConfigError, L2RunConfig, RunConfig, load_run
 from evbt.engine_l2 import run_books
@@ -15,7 +17,7 @@ ROOT = Path(__file__).parents[1]
 CONFIGS = [ROOT / "configs/obi_naive.yaml", ROOT / "configs/obi_queue.yaml"]
 
 
-def evbt(*arguments: object) -> tuple[int, str]:
+def run_evbt(*arguments: object) -> tuple[int, str]:
     result = CliRunner().invoke(build_app(), [str(a) for a in arguments])
     return result.exit_code, result.output
 
@@ -31,7 +33,7 @@ def test_a_made_up_hour_gives_the_same_bytes_twice_and_from_its_manifest(
     path: Path, tmp_path: Path
 ) -> None:
     for name, settings in [("one", path), ("two", path), ("again", tmp_path / "one/manifest.json")]:
-        code, output = evbt("run", settings, "--out", tmp_path / name)
+        code, output = run_evbt("run", settings, "--out", tmp_path / name)
         assert code == 0, output
         assert "3601 moments" in output, "every second, and the last message"
     for table in ("equity", "trades", "ledger"):
@@ -80,7 +82,7 @@ def test_bounds_and_recorded_books_are_refused_with_a_reason(tmp_path: Path) -> 
     config = load(CONFIGS[0])
     with pytest.raises(ConfigError, match="no start or end"):
         run_to_folder(config, tmp_path / "out", start=0)
-    code, output = evbt("run", CONFIGS[0], "--start", "2024-01-01", "--out", tmp_path / "out")
+    code, output = run_evbt("run", CONFIGS[0], "--start", "2024-01-01", "--out", tmp_path / "out")
     assert code == 2
     assert "no start or end" in output
     recorded = config.model_dump(mode="json") | {
@@ -89,3 +91,26 @@ def test_bounds_and_recorded_books_are_refused_with_a_reason(tmp_path: Path) -> 
     with pytest.raises(ConfigError, match="can't be read yet"):
         open_books(L2RunConfig.model_validate(recorded))
     assert not (tmp_path / "out").exists()
+
+
+def test_the_cpp_core_is_refused_until_there_is_one(tmp_path: Path) -> None:
+    path = tmp_path / "cpp.yaml"
+    path.write_text(CONFIGS[0].read_text() + "\ncore: cpp\n")
+    code, output = run_evbt("run", path, "--out", tmp_path / "out")
+    assert code == 2
+    (line,) = output.strip().splitlines()
+    assert line == "Error: core: cpp isn't built into evbt yet. Use core: python."
+    assert not (tmp_path / "out").exists()
+    assert load(CONFIGS[0]).core == "python"
+
+
+def test_a_missing_compiled_part_is_a_plain_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(*_: object, **__: object) -> None:
+        raise CompiledPartMissing
+
+    monkeypatch.setattr(evbt.cli, "run_to_folder", missing)
+    code, output = run_evbt("run", CONFIGS[0], "--out", tmp_path / "out")
+    assert code == 2
+    assert output.startswith("Error: evbt was installed without its compiled part")

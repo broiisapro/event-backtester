@@ -99,7 +99,7 @@ def _run(
         result = run_to_folder(
             config, out, data=data, start=first, end=last, expected_data_hash=expected
         )
-    except ConfigError as error:
+    except (ConfigError, evbt.CompiledPartMissing) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
     except StoreError as error:
