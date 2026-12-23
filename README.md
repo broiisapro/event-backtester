@@ -23,6 +23,18 @@ Costs aren't the reason: even without any, the Sharpe ratio is 0.02. The setting
 
 [What the result means and what it doesn't](docs/evaluation.md#the-result) · [The full report](https://broiisapro.github.io/event-backtester/)
 
+## On an order book, waiting your turn halves the fills
+
+The engine also replays order books, message by message. A limit order then waits in a queue behind the orders that were there first. Many backtests leave the queue out and fill an order as soon as anything trades at its price. This is one strategy on the same hour, with both:
+
+| | Nobody ahead | Waiting in the queue |
+|---|---|---|
+| Share filled, of what was sent | 71.6 % | 36.5 % |
+| Gain, before any fees | $0.45 | $0.00 |
+| Price move in the 10 seconds after a fill, below zero is against the trade | −0.002 bps | −0.010 bps |
+
+**The order book is made up**, so this shows what the queue does to a backtest and nothing about a market. Recorded order books work too, but no exchange whose terms were read clearly allows publishing results from them. [All the settings, and how to repeat it](docs/results/order-book-made-up.md).
+
 ## How it works
 
 ```mermaid
@@ -41,12 +53,15 @@ flowchart LR
 
 - **No looking ahead.** A strategy can only ask for prices up to now; anything later raises an error. A test scrambles all later prices and checks that no earlier decision changes.
 - **No free trades.** An order never fills on the bar it was decided on. It fills on a later one, and pays spread, slippage and fees.
+- **A place in the queue.** On an order book, an order starts behind everything already waiting at its price, and only trades and cancellations ahead of it move it forward.
 - **The books balance.** Cash and positions are kept in exact decimals and checked on every bar.
 - **Settings are judged on prices they weren't chosen on**, and the more settings were tried, the higher the bar.
 
+The order book and its fills exist twice, in Python and in C++. Both give the same results, and [C++ is faster](docs/execution.md#the-same-in-c).
+
 ## Try it
 
-You need [uv](https://docs.astral.sh/uv/). It gets Python 3.12 if you don't have it.
+You need [uv](https://docs.astral.sh/uv/). It gets Python 3.12 if you don't have it. A C++20 compiler is optional: without one, everything runs in Python.
 
 ```sh
 git clone https://github.com/broiisapro/event-backtester.git
@@ -55,7 +70,15 @@ uv sync --frozen
 uv run pytest -q
 ```
 
-The tests use made-up prices and need no network. So does this small study, whose result means nothing:
+The tests use made-up prices and need no network. Neither does this comparison of the two ways to fill orders:
+
+```sh
+uv run evbt run configs/obi_naive.yaml --out runs/naive
+uv run evbt run configs/obi_queue.yaml --out runs/queue
+uv run evbt compare runs/naive runs/queue
+```
+
+Nor does this small study, whose result means nothing:
 
 ```sh
 uv run evbt walkforward scripts/phase1_study.yaml --out runs/example
@@ -81,14 +104,15 @@ The numbers come out the same as long as Coin Metrics hasn't corrected any of th
 - There is one price a day, and every trade comes a day after its decision.
 - Selling short costs nothing extra here. In reality it does.
 - 10 basis points per side is what a large account pays. Small ones pay several times that.
+- On an order book, others trade as if your order weren't there. How many of the cancelled orders were ahead of yours isn't in the data, so it is a setting.
 
 The pages below list more, each for its own part.
 
 ## Read more
 
 - [Architecture](docs/architecture.md): the parts, and the order of steps at each moment
-- [The engine](docs/engine.md): running a config and writing a strategy
-- [Price data](docs/data.md): where prices come from and how they're checked
+- [The engine](docs/engine.md): running a config, writing a strategy, and runs on an order book
+- [Price data](docs/data.md): where prices and order books come from and how they're checked
 - [Execution and accounts](docs/execution.md): when an order fills, what it costs, and how the account keeps track
 - [Evaluation](docs/evaluation.md): how a study is run and judged, with every formula and its source
 
