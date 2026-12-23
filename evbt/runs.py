@@ -124,12 +124,25 @@ def run_to_folder(
             raise store.StoreError(
                 f"the prices have changed: their hash is {data_hash}, not {expected_data_hash}"
             )
+        _check_volumes(config, prices.bars)
         result = run_backtest(config, prices.handler(), start=start, end=end)
     (folder / MANIFEST).unlink(missing_ok=True)
     write_tables(result, folder)
     manifest = describe_run(config, data_hash, start=start, end=end)
     (folder / MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
     return result
+
+
+def _check_volumes(config: RunConfig, bars: pl.DataFrame) -> None:
+    """``ConfigError`` for a volume limit on prices that don't all have a volume."""
+    if config.costs.max_participation is None:
+        return
+    unknown = bars.filter(pl.col("volume").is_nan())["symbol"].unique().sort().to_list()
+    if unknown:
+        raise ConfigError(
+            "costs.max_participation needs the volume of every bar, and it isn't known for "
+            f"{', '.join(unknown)}. Leave the setting out for these prices."
+        )
 
 
 def write_tables(result: RunResult, folder: Path) -> None:
