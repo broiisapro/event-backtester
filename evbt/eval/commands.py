@@ -13,7 +13,7 @@ from evbt.data.store import StoreError
 from evbt.eval.capacity import of_study, open_volumes
 from evbt.eval.compare import CompareError, compare, to_markdown
 from evbt.eval.costs import cost_table, total_bps
-from evbt.eval.study import StudyManifest, file_hash, save_study
+from evbt.eval.study import StudyManifest, file_hash, file_in_the_way, save_study
 from evbt.eval.walkforward import WalkForward, WindowError, check_closing, walk_forward
 from evbt.runs import open_prices, package_versions, source_commit
 
@@ -73,6 +73,9 @@ def _walkforward(
     """
     # A strategy of your own is looked up from the folder you're in, after everything else.
     sys.path.append(str(Path.cwd()))
+    if taken := file_in_the_way(out):
+        typer.echo(f"Error: {taken} is a file, so --out can't be a folder there", err=True)
+        raise typer.Exit(2)
     try:
         result = study_to_folder(study, out, data=data)
     except ConfigError as error:

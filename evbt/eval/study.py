@@ -71,6 +71,11 @@ class SavedStudy:
     """None if the study didn't ask for it."""
 
 
+def file_in_the_way(folder: Path) -> Path | None:
+    """The file that keeps ``folder`` from being made, if there is one."""
+    return next((place for place in (folder, *folder.parents) if place.is_file()), None)
+
+
 def file_hash(text: bytes) -> str:
     return hashlib.sha256(text).hexdigest()
 

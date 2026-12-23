@@ -210,7 +210,7 @@ Volume and volatility are those of the last `window_days` days before the order 
 - **The trades stay as they were in the study.** Only their size follows the account, so a capacity needs no further run. The study itself doesn't charge this cost.
 - **The account is taken to stay the same size.** In the study it grows and shrinks, but then no single size would be the answer.
 - **It is found by search** between an empty account and the one at which costs eat the whole average return. The report shows the curve around it.
-- **Sometimes there is none:** if the strategy never traded, made nothing before costs, or loses half of its Sharpe ratio to the other costs alone. The report then says which, and names no number. The same goes for an order whose volume isn't known. Leaving it out would make it free.
+- **Sometimes there is none:** if the strategy never traded, made nothing before costs, loses half of its Sharpe ratio to the other costs alone, or trades only what never moves in price. The report then says which, and names no number. The same goes for an order whose volume isn't known. Leaving it out would make it free.
 - **The largest order is shown next to it**, as a share of the volume of an average day. If it's more than the whole day's volume, nobody could trade it, and the square root isn't made for it. The report then calls the number too large to believe.
 
 It is a rough estimate. The square root is a common rule, but `impact` isn't measured here, and it matters a lot: at twice the strength a quarter of the money is left. The capacity also takes the Sharpe ratio at face value. For a strategy that doesn't survive, it says how much money could be lost in the same way.
