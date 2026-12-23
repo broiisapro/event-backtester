@@ -183,7 +183,6 @@ Volume and volatility are those of the last `window_days` days before the order 
 - **The account is taken to stay the same size.** In the study it grows and shrinks, but then no single size would be the answer.
 - **It is found by search** between an empty account and the one at which costs eat the whole average return. The report shows the curve around it.
 - **Sometimes there is none:** if the strategy never traded, made nothing before costs, or loses half of its Sharpe ratio to the other costs alone. The report then says which, and names no number. The same goes for an order whose volume isn't known. Leaving it out would make it free.
-
 - **The largest order is shown next to it**, as a share of the volume of an average day. If it's more than the whole day's volume, nobody could trade it, and the square root isn't made for it. The report then calls the number too large to believe.
 
 It is a rough estimate. The square root is a common rule, but `impact` isn't measured here, and it matters a lot: at twice the strength a quarter of the money is left. The capacity also takes the Sharpe ratio at face value. For a strategy that doesn't survive, it says how much money could be lost in the same way.
@@ -253,6 +252,7 @@ If `study.yaml` no longer has the hash in the manifest, the report refuses to bu
 
 - The intervals and the deflated Sharpe ratio assume that the future is like the test period. None of them can see a market change.
 - The deflated Sharpe ratio assumes independent trials. Settings of one strategy resemble each other, so counting each in full is on the strict side.
+- Settings of earlier studies only raise the count. The formula also needs the spread between all trials, and it only has the one of this study. If the earlier results were further apart, the deflated Sharpe ratio comes out too high.
 - It corrects for the settings in the study file. It can't know about ideas that were tried and never written down.
 - Selling short costs nothing extra, and the size of an order doesn't move the price. Only the capacity counts that.
 - A position still open at the very last price is valued there. Closing it isn't charged.
