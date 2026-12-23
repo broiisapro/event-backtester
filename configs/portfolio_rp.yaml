@@ -7,8 +7,9 @@
 #
 # The rule for the verdict is the one in preregistered.yaml.
 #
-# Prices: Coin Metrics community data, CC BY-NC 4.0. There is one price a day and no
-# volume. An order decided at one midnight trades at the price of the next.
+# Prices: Coin Metrics community data, CC BY-NC 4.0. There is one price a day. An order
+# decided at one midnight trades at the price of the next. Volumes for the capacity are
+# from the same source, as reported by the exchanges.
 
 hypothesis: >-
   Holding the four coins with an equal share of the risk in each, and less of all of them
@@ -32,8 +33,9 @@ weaknesses:
     There is one price a day, so every trade happens a full day after its decision, and
     moves within a day are not seen.
   - >-
-    The prices have no volume, so the study can't say how much money the strategy could
-    hold before its own trades move the price.
+    How much money the strategy could hold is a rough guess. The volumes are what exchanges
+    report, some of them too much, and a volume that is too high makes the answer too large.
+    How strongly an order moves the price is an assumption and not measured on these coins.
 
 run:
   seed: 0                  # for the bootstrap only
@@ -65,3 +67,7 @@ windows:                   # those of the reference study
 
 cost_levels_bps: [0, 5, 10, 20, 50]
 earlier_trials: 12         # the settings of the reference study
+
+capacity:                  # the account at which costs take half the Sharpe ratio
+  impact: 1.0              # trading a whole day's volume moves the price by a day's volatility
+  window_days: 30
