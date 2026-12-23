@@ -57,7 +57,7 @@ from pathlib import Path
 
 page = Path(sys.argv[1]).read_text()
 assert "Deflated Sharpe" in page, "no deflated Sharpe ratio"
-rows = {float(n) for n in re.findall(r'<th scope="row">([\d.]+) bps</th>', page)}
+rows = {float(n) for n in re.findall(r'<th scope="row">([\d.]+) bps(?: \(this study\))?</th>', page)}
 missing = {0, 5, 10, 20, 50} - rows
 assert not missing, f"no cost table rows for {sorted(missing)} bps"
 PY
