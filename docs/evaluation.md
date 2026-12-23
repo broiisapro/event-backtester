@@ -171,7 +171,7 @@ uv run evbt run configs/obi_queue.yaml --out runs/queue
 uv run evbt compare runs/naive runs/queue
 ```
 
-Both use a made-up order book, so their numbers say nothing about a market. [The table with all the fill settings](results/order-book-made-up.md) shows what the difference looks like. Runs on recorded order books need their data folder too: `--data data/l2`. The runs may differ in how orders fill and in nothing else; otherwise they are refused.
+Both use a made-up order book, so their numbers say nothing about a market. [The table with all the fill settings](results/order-book-made-up.md) shows what the difference looks like. Runs on recorded order books need their data folder too: `--data data/l2`. The runs may differ in how orders fill, and in `core`, which changes no result. Any other difference is refused.
 
 | Row | How it is worked out |
 |---|---|
@@ -183,7 +183,7 @@ Both use a made-up order book, so their numbers say nothing about a market. [The
 
 The last two are averages in basis points, weighted by the amount traded. A fill too close to the end for a later price is left out. A waiting order is often filled just because the price is about to go through it. The last rows show that cost, and a model that fills too easily hides it.
 
-A run's folder doesn't have the orders that never filled, nor the prices after a fill. So each run is done once more from its manifest. If that gives other trades than the folder has, the comparison stops.
+A run's folder doesn't have the orders that never filled, nor the prices after a fill. So each run is done once more from its manifest. If that gives other trades or another equity than the folder has, or if the recorded data has changed since, the comparison stops.
 
 How cancellations ahead of an order shorten its queue isn't known from the data. `cancels_ahead` in the settings goes from 0, where all of them are behind it, to 1, where all are ahead. A result that only holds for one of these values isn't a result.
 
