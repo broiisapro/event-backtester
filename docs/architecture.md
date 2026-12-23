@@ -10,7 +10,7 @@
 | `evbt/clock.py` | `EventQueue`: events by time, then in the order they were pushed |
 | `evbt/protocols.py` | What the parts promise each other: `DataHandler`, `Broker`, `Ledger`, `Context`, `Strategy` |
 | `evbt/schemas.py` | The columns of the price files and the output tables, and `RunManifest` |
-| `evbt/config.py` | Settings: `RunConfig` for a run, `WalkForwardConfig` for a study |
+| `evbt/config.py` | Settings: `RunConfig` for a run, `L2RunConfig` for one on an order book, `WalkForwardConfig` for a study |
 | `evbt/strategy/base.py` | `BaseStrategy` and `TargetWeights` to build on, and the `MomentContext` a strategy works through |
 | `evbt/strategy/tsmom.py` | `TimeSeriesMomentum`, the reference strategy |
 | `evbt/risk/vol_target.py` | `vol_target_weights`: position sizes from volatility |
@@ -22,7 +22,8 @@
 | `evbt/data/store.py` | Price files, with a manifest that has a checksum for each |
 | `evbt/data/handler.py` | `BarHandler`, the `DataHandler` that can't show the future |
 | `evbt/data/fetch_coinbase.py` | Downloads daily and hourly prices from Coinbase |
-| `evbt/data/fetch_coinmetrics.py` | Downloads daily prices from Coin Metrics, one price a day and no volume |
+| `evbt/data/fetch_coinmetrics.py` | Downloads from Coin Metrics: one price a day, and separately the dollar volume of each day |
+| `evbt/data/volume.py` | `DollarVolume`: how much an asset traded in the days before a moment |
 | `evbt/data/fetch_tiingo.py` | Downloads daily prices of US funds and shares from Tiingo. The free plan doesn't allow it, see [the terms](data.md#sources-and-their-terms) |
 | `evbt/data/fetch_tardis.py` | Downloads recorded order books and trades from Tardis |
 | `evbt/data/l2_files.py` | Where recorded order books are kept, with their manifest and hash |
@@ -33,15 +34,17 @@
 | `evbt/book/l2.py` | `L2Book`: one order book, kept up to date from an exchange's messages |
 | `evbt/execution/l2_broker.py` | `BookBroker`: fills on an order book, with a delay and a place in the queue |
 | `evbt/execution/cores.py` | `book_parts`: the order book and its broker, in Python or in C++ |
+| `evbt/execution/impact.py` | `impact_cost`: what a large order costs by moving the price. Runs don't charge it |
 | `evbt/execution/commands.py` | The `evbt bench` command, which times both |
 | `evbt/ledger.py` | `CashLedger`: exact accounts for long and short positions |
 | `evbt/eval/metrics.py` | Return, risk and trading figures, and the Sharpe ratio with its intervals |
 | `evbt/eval/dsr.py` | The deflated Sharpe ratio |
 | `evbt/eval/walkforward.py` | Chooses settings on each train part and tests them on the next |
 | `evbt/eval/costs.py` | The same study at other trading costs |
+| `evbt/eval/capacity.py` | How much money a study's strategy could hold before its own orders cost too much |
 | `evbt/eval/study.py` | A finished study on disk, and the numbers it's judged by |
 | `evbt/eval/compare.py` | Puts runs on order books side by side: how often they fill, and what the price does next |
-| `evbt/eval/commands.py` | The `evbt walkforward` command |
+| `evbt/eval/commands.py` | The `evbt walkforward` and `evbt compare` commands |
 | `evbt/report/verdict.py` | What a study's numbers allow anyone to say, by fixed rules |
 | `evbt/report/render.py` | Builds the report, one HTML file that works offline |
 | `evbt/report/commands.py` | The `evbt report` command |
