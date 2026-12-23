@@ -270,6 +270,9 @@ class WalkForwardConfig(_Settings):
     """Costs per side at which the test parts are run again for the cost table."""
     earlier_trials: int = Field(default=0, ge=0)
     """Settings tried in earlier studies. The deflated Sharpe ratio counts them too."""
+    earlier_sharpes: tuple[Annotated[float, Field(allow_inf_nan=False)], ...] = ()
+    """The Sharpe ratio per bar of each of them, or none at all. Without them the deflated
+    Sharpe ratio only knows how many there were, and not how far apart their results."""
     hypothesis: str = ""
     """What the study expects, written before it is run. The report prints it."""
     weaknesses: tuple[str, ...] = ()
@@ -279,12 +282,23 @@ class WalkForwardConfig(_Settings):
     """None leaves it out of the study, and out of the settings when they are written."""
 
     @model_serializer(mode="wrap")
-    def _without_an_unused_capacity(self, write: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        # Studies from before this setting existed keep their hash.
+    def _without_what_is_unused(self, write: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Studies from before these settings existed keep their hash.
         values: dict[str, Any] = write(self)
         if self.capacity is None:
             del values["capacity"]
+        if not self.earlier_sharpes:
+            del values["earlier_sharpes"]
         return values
+
+    @model_validator(mode="after")
+    def _one_sharpe_for_each_earlier_trial(self) -> Self:
+        if self.earlier_sharpes and len(self.earlier_sharpes) != self.earlier_trials:
+            raise ValueError(
+                f"earlier_sharpes has {len(self.earlier_sharpes)} values, "
+                f"but earlier_trials is {self.earlier_trials}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _every_setting_can_run(self) -> Self:
