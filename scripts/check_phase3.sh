@@ -38,24 +38,15 @@ speed_table() { # both cores in every row, and how they compare
 
 with_core() { { cat "configs/obi_$1.yaml"; echo; echo "core: $2"; } >"runs/$1-$2.yaml"; }
 
-has_capacity() { # has_capacity <study folder> <report>: an account above zero, and its section
+has_capacity() { # has_capacity <study folder> <report> [or-reason]: an account above zero, and its
+  # section in the report. With or-reason, "none, because ..." is an answer too.
   uv run python - "$@" <<'PY'
 import json, sys
 from pathlib import Path
 
 capacity = json.loads((Path(sys.argv[1]) / "capacity.json").read_text())
-assert (capacity["account"] or 0) > 0, f"no capacity: {capacity['reason']}"
-assert "How much money it could hold" in Path(sys.argv[2]).read_text(), "not in the report"
-PY
-}
-
-says_capacity() { # the same for real prices, where "no capacity, because ..." is an answer too
-  uv run python - "$@" <<'PY'
-import json, sys
-from pathlib import Path
-
-capacity = json.loads((Path(sys.argv[1]) / "capacity.json").read_text())
-assert (capacity["account"] or 0) > 0 or capacity["reason"], "neither an account nor a reason"
+reason_is_enough = len(sys.argv) > 3 and capacity["reason"]
+assert (capacity["account"] or 0) > 0 or reason_is_enough, f"no capacity: {capacity['reason']}"
 assert "How much money it could hold" in Path(sys.argv[2]).read_text(), "not in the report"
 PY
 }
@@ -91,13 +82,14 @@ step "  its report" uv run evbt report runs/study --out reports/study.html
 step "  it has a capacity" has_capacity runs/study reports/study.html
 
 if [ $network = yes ]; then
-  coins=(--products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --end 2026-12-02 --out data/study)
+  coins=(--products "BTC-USD,ETH-USD,LTC-USD,BCH-USD" --start 2016-01-01 --end 2026-12-02 --out data/study)
   step "download prices from Coin Metrics" uv run evbt data fetch coinmetrics "${coins[@]}"
   step "download volumes from Coin Metrics" uv run evbt data fetch coinmetrics-volume "${coins[@]}"
   step "the portfolio study on real prices" \
     uv run evbt walkforward configs/portfolio_rp.yaml --data data/study --out runs/real
   step "  its report" uv run evbt report runs/real --out reports/real.html
-  step "  it says what the capacity is, or why there is none" says_capacity runs/real reports/real.html
+  step "  it says what the capacity is, or why there is none" \
+    has_capacity runs/real reports/real.html or-reason
 else
   skip "the portfolio study on real prices" "needs --network"
 fi
