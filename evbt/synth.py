@@ -1,7 +1,7 @@
 """Made-up prices and order books from a seed, for tests and for trying things out."""
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 import numpy as np
 import polars as pl
@@ -209,3 +209,40 @@ def synth_book(
         else:
             price = max(1, best + outwards * int(rng.geometric(0.15) - 1))
             change(ts, side, price, levels.get(price, 0) + lots())
+
+
+class SynthBookHandler:
+    """Hands out the events of one made-up order book. It implements ``L2Handler``."""
+
+    def __init__(self, instrument: Instrument, events: Iterable[L2Event]) -> None:
+        self._instrument = instrument
+        self._events = iter(events)
+        self._next = next(self._events, None)
+        self._now: int | None = None
+
+    @property
+    def now(self) -> int | None:
+        """The time of the last event handed out, or None before the first."""
+        return self._now
+
+    def symbols(self) -> tuple[str, ...]:
+        """The one asset."""
+        return (self._instrument.symbol,)
+
+    def instrument(self, symbol: str) -> Instrument:
+        """Its price and size steps. ``KeyError`` for another symbol."""
+        if symbol != self._instrument.symbol:
+            raise KeyError(symbol)
+        return self._instrument
+
+    def peek_ts(self) -> int | None:
+        """The time of the next event, or None after the last one."""
+        return None if self._next is None else self._next.ts
+
+    def next_event(self) -> L2Event | None:
+        """The next event, or None after the last one."""
+        event = self._next
+        if event is not None:
+            self._now = event.ts
+            self._next = next(self._events, None)
+        return event

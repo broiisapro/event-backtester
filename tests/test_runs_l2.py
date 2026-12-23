@@ -1,0 +1,91 @@
+"""Runs on order books from settings to files, with the real broker and ledger."""
+
+from pathlib import Path
+
+import polars as pl
+import pytest
+from typer.testing import CliRunner
+
+from evbt.cli import build_app
+from evbt.config import ConfigError, L2RunConfig, RunConfig, load_run
+from evbt.engine_l2 import run_books
+from evbt.runs import open_books, read_manifest, read_tables, run_to_folder
+
+ROOT = Path(__file__).parents[1]
+CONFIGS = [ROOT / "configs/obi_naive.yaml", ROOT / "configs/obi_queue.yaml"]
+
+
+def evbt(*arguments: object) -> tuple[int, str]:
+    result = CliRunner().invoke(build_app(), [str(a) for a in arguments])
+    return result.exit_code, result.output
+
+
+def load(path: Path) -> L2RunConfig:
+    config = load_run(path)
+    assert isinstance(config, L2RunConfig)
+    return config
+
+
+@pytest.mark.parametrize("path", CONFIGS, ids=["naive", "queue"])
+def test_a_made_up_hour_gives_the_same_bytes_twice_and_from_its_manifest(
+    path: Path, tmp_path: Path
+) -> None:
+    for name, settings in [("one", path), ("two", path), ("again", tmp_path / "one/manifest.json")]:
+        code, output = evbt("run", settings, "--out", tmp_path / name)
+        assert code == 0, output
+        assert "3601 moments" in output, "every second, and the last message"
+    for table in ("equity", "trades", "ledger"):
+        bytes_of = {
+            n: (tmp_path / n / f"{table}.parquet").read_bytes() for n in ("one", "two", "again")
+        }
+        assert len(set(bytes_of.values())) == 1
+    manifest = read_manifest(tmp_path / "one/manifest.json")
+    assert manifest.config == load(path)
+    assert (manifest.start, manifest.end, manifest.data_manifest_hash) == (None, None, None)
+    assert read_tables(tmp_path / "one").trades.height > 20
+
+
+def test_waiting_in_a_queue_fills_less_than_being_first() -> None:
+    naive, queue = (run_books(c, open_books(c)).trades for c in map(load, CONFIGS))
+    traded = [t["qty"].cast(pl.Float64).sum() for t in (naive, queue)]
+    assert traded[0] > traded[1] > 0
+
+
+def test_the_made_up_book_is_handed_out_like_any_other() -> None:
+    handler = open_books(load(CONFIGS[0]))
+    before, first = handler.now, handler.peek_ts()
+    assert before is None
+    event = handler.next_event()
+    assert event is not None
+    assert handler.now == event.ts == first
+    assert handler.instrument(event.symbol).symbol == event.symbol
+    with pytest.raises(KeyError):
+        handler.instrument("another")
+    with pytest.raises(ValueError, match="fresh"):
+        run_books(load(CONFIGS[0]), handler)
+
+
+def test_the_mode_decides_which_settings_a_file_has(tmp_path: Path) -> None:
+    assert isinstance(load_run(ROOT / "configs/tsmom_synthetic.yaml"), RunConfig)
+    wrong = tmp_path / "wrong.yaml"
+    wrong.write_text(CONFIGS[0].read_text().replace("mode: book", "mode: tape"))
+    with pytest.raises(ConfigError, match="mode"):
+        load_run(wrong)
+    wrong.write_text("- a list\n")
+    with pytest.raises(ConfigError, match=r"wrong\.yaml"):
+        load_run(wrong)
+
+
+def test_bounds_and_recorded_books_are_refused_with_a_reason(tmp_path: Path) -> None:
+    config = load(CONFIGS[0])
+    with pytest.raises(ConfigError, match="no start or end"):
+        run_to_folder(config, tmp_path / "out", start=0)
+    code, output = evbt("run", CONFIGS[0], "--start", "2024-01-01", "--out", tmp_path / "out")
+    assert code == 2
+    assert "no start or end" in output
+    recorded = config.model_dump(mode="json") | {
+        "data": {"kind": "tardis", "symbol": "BTC-USD", "date": "2024-01-01"}
+    }
+    with pytest.raises(ConfigError, match="can't be read yet"):
+        open_books(L2RunConfig.model_validate(recorded))
+    assert not (tmp_path / "out").exists()
