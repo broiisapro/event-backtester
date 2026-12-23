@@ -1,6 +1,7 @@
 """Equal shares of the risk, against formulas and numbers worked out by hand."""
 
 import math
+import random
 from collections.abc import Sequence
 
 import pytest
@@ -107,3 +108,16 @@ def test_the_cap_comes_before_the_volatility() -> None:
     assert scale_to_vol([0.5, 0.5], cov, target_vol=0.9, max_gross=1.5) == pytest.approx([0.75] * 2)
     assert scale_to_vol([-0.5, 0.5], cov, target_vol=0.9, max_gross=1) == pytest.approx([-0.5, 0.5])
     assert scale_to_vol([0.0, 0.0], cov, target_vol=0.9, max_gross=1) == [0, 0]
+
+
+def test_the_search_does_not_overshoot() -> None:
+    """Eight assets with two common causes, for which full Newton steps end below zero."""
+    rng = random.Random(38)
+    causes = [[rng.gauss(0, 1), rng.gauss(0, 1)] for _ in range(8)]
+    cov = [
+        [math.sumprod(a, b) + 0.001 * (i == j) for j, b in enumerate(causes)]
+        for i, a in enumerate(causes)
+    ]
+    weights = risk_parity_weights(cov)
+    assert min(weights) > 0
+    assert risk_shares(weights, cov) == pytest.approx([1 / 8] * 8, abs=1e-6)
