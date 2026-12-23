@@ -42,10 +42,10 @@ The same seed gives the same files. `--missing-share` leaves days out and `--tre
 ## Recorded order books
 
 ```sh
-uv run evbt data fetch tardis --exchange EXCHANGE --symbol SYMBOL --date 2026-11-01 --types incremental_book_L2,trades --hours 1 --out data/l2
+uv run evbt data fetch tardis --exchange gemini --symbol BTCUSD --date 2026-11-01 --types incremental_book_L2,trades --hours 1 --out data/l2
 ```
 
-This downloads an exchange's order book and trades from [Tardis](https://docs.tardis.dev/downloadable-csv-files/overview). `EXCHANGE` and `SYMBOL` are Tardis's names, in the capitals and small letters it uses. **Read [the terms](#tardis-recorded-order-books) before you pick an exchange.** Only the first day of a month is given out without a key, so only those dates are accepted.
+This downloads an exchange's order book and trades from [Tardis](https://docs.tardis.dev/downloadable-csv-files/overview). `--exchange` and `--symbol` are Tardis's names, in the capitals and small letters it uses. **Read [the terms](#tardis-recorded-order-books) before you pick an exchange**: the one above is an example, and allows private use only as far as we can tell. Only the first day of a month is given out without a key, so only those dates are accepted.
 
 A day's file is large. Its rows are in the order they arrived, so the download stops reading, and closes the connection, at the first row past `--hours`, counted from midnight UTC. Running it again does nothing if the file is intact and already has those hours. Asking for more hours downloads the file again from the start.
 
@@ -78,6 +78,31 @@ The page also says how to read the book:
 - "Files may contain non-snapshot updates before the first snapshot for a given symbol — skip these rows for that symbol until you encounter its first `is_snapshot=true` row."
 
 Very small amounts can be written like `8e-8`.
+
+### Read them in a run
+
+`TardisBookHandler(data, root)` hands out the events of one symbol and day, where `data` is the `kind: tardis` settings (`exchange`, `symbol`, `date`, `start_hour`, `hours`, `tick_size`, `lot_size`) and `root` is the data folder.
+
+```python
+import datetime as dt
+from pathlib import Path
+
+from evbt.config import TardisData
+from evbt.data.l2_handler import TardisBookHandler
+
+data = TardisData(kind="tardis", exchange="gemini", symbol="BTCUSD", date=dt.date(2026, 11, 1))
+handler = TardisBookHandler(data, Path("data/l2"))
+while event := handler.next_event():
+    pass
+```
+
+- **Order.** Events go by `local_timestamp`, which becomes `ts`; `timestamp` becomes `exchange_ts`. At the same `ts` trades come before the book, so a trade is known before the change it caused. Otherwise rows keep the order of their file.
+- **Snapshots.** The snapshot rows of one `local_timestamp` become one `BookSnapshot`, best price first. Book rows before the first snapshot are left out. Every other book row is a `BookChange`.
+- **A later `start_hour`.** The handler reads the day from the start and hands out one snapshot of the book as it stood just before that hour, stamped with the time of the last message that made it. Fetch up to the end of the run: `--hours` is `start_hour` plus `hours`.
+- **Whole ticks and lots.** A price that isn't a whole number of `tick_size` stops the run. A size is rounded down to whole `lot_size`: a trade of less than one lot is left out, and a level with less than one is empty.
+- **Trust.** Both files must be in the manifest, go far enough and match their checksums. A row that makes no sense or is out of order stops the run. `handler.data_hash` says which data it was.
+
+The files are read a row at a time as the run goes. A made-up hour of a million book rows is handed out in a few seconds on a laptop. The size of a download depends on the market and the day; the download command prints the rows in each file.
 
 ## The files
 
@@ -140,6 +165,7 @@ print(handler.universe(handler.now), closes.height)
 | `evbt/data/fetch_coinmetrics.py` | The Coin Metrics download |
 | `evbt/data/fetch_tardis.py` | The Tardis download |
 | `evbt/data/l2_files.py` | Where recorded order books are kept, their manifest and their hash |
+| `evbt/data/l2_handler.py` | `TardisBookHandler` |
 | `evbt/data/checks.py` | What `check` looks for |
 | `evbt/data/commands.py` | The `evbt data` commands |
 
@@ -172,7 +198,8 @@ Tardis's [terms of service](https://docs.tardis.dev/legal/terms-of-service.md), 
 
 - The data may not be passed on. Clause 9.3 lets you show what you work out from it "in charts, statistics, research reports, academic papers and similar work".
 - **Coinbase is different.** Clause 23 governs its data instead. Among other things it forbids using Coinbase data, or anything derived from it, to "validate, benchmark or otherwise improve any artificial intelligence or machine learning model, algorithm, agent or other automated system", and showing derived works to others. That rules out testing this backtester or a strategy on Coinbase files, so don't. Coinbase's own terms say [the same](#coinbase). The command warns if you try.
-- The exchange's own market data terms apply as well. Check them for the exchange you pick.
+- The exchange's own market data terms apply as well. Check them for the exchange you pick. On 22 December 2026 we found none that expressly allows publishing results worked out from its data.
+- **Gemini**, the example above: its [Market Data Agreement](https://www.gemini.com/legal/market-data-agreement), dated 12 October 2025, permits personal and internal use and "analysis of prices and markets", forbids passing the data on, and doesn't say whether results may be published. It also says not to use the data for any purpose it doesn't expressly authorise. Ask Gemini before you publish anything computed from it.
 
 None of the data is in this repository, and tests use made-up files in the same format.
 
@@ -196,5 +223,7 @@ This command has been tried against a made-up server, and against the real one o
 - **A candle is stored once.** One fetched moments after its period ended isn't asked for again, even if the exchange revises it. To start over, delete the file and fetch it.
 - **Coin Metrics prices can change.** A later download may correct past days, and so change the data hash.
 - **Exchange calendars are unknown.** For Tiingo files `check` skips weekends and gathers single missing weekdays, mostly holidays, on one line.
+- **One day of one market at a time** for recorded books, and only first days of months without a key. A few days can't show how often a strategy works.
+- **A recording has gaps.** Messages can be late or lost, and the book then drops price levels that cross. Nothing marks where that happened.
 - **Adjusted prices move.** A Tiingo file's past changes after a dividend or split, and so does the data hash.
 - **One writer at a time.** Two commands writing to one data folder at once can lose an entry in the manifest.
