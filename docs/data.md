@@ -6,16 +6,12 @@ No market data is in this repository. You download it yourself, into `data/`, wh
 
 ## Get prices
 
-> **Don't run the Coinbase command below without Coinbase's written consent.** Its [Market Data Terms of Use](https://www.coinbase.com/legal/market_data), as of 7 August 2026, forbid using the data to develop or validate algorithms and other automated systems, or for AI work, and forbid showing anything derived from it. This project no longer downloads it. Use [Coin Metrics' prices](#coin-metrics-one-price-a-day) instead.
-
 ```sh
-uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --out data/
+uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --out data/
 uv run evbt data check --data data/
 ```
 
-The first command reads Coinbase Exchange's public candles, which need no key. `--granularity` is `1d` or `1h`. It asks for at most 300 periods at a time, pauses before each request, and tries again only when the server is busy (429) or failing (5xx).
-
-Run it again and it asks only for what's missing: what comes after the last bar, and anything earlier than it has asked about before. A period that hasn't ended is never stored. `--end` stops before a given day; bars a file already has stay in it.
+The first command downloads [Coin Metrics' daily prices](#coin-metrics-one-price-a-day), which need no key. They are free for non-commercial use with credit, and there is one price a day.
 
 `check` goes through every price file:
 
@@ -177,15 +173,21 @@ print(handler.universe(handler.now), closes.height)
 
 A candle is `[time, low, high, open, close, volume]`: low and high come **before** open and close. `time` is the start of the period, so a daily bar runs from midnight to midnight UTC. Both were checked against the service on 22 December 2026.
 
-Coinbase's [Market Data Terms of Use](https://www.coinbase.com/legal/market_data) rule out what this project does: see the warning under [Get prices](#get-prices). The download stays in the code for those who have Coinbase's consent. None of its data is in this repository, and no result here is computed from it.
+> **Don't run the Coinbase command below without Coinbase's written consent.** Its [Market Data Terms of Use](https://www.coinbase.com/legal/market_data), as of 7 August 2026, forbid using the data to develop or validate algorithms and other automated systems, or for AI work, and forbid showing anything derived from it. This project no longer downloads it. Use [Coin Metrics' prices](#get-prices) instead.
+
+```sh
+uv run evbt data fetch coinbase --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --granularity 1d --start 2016-01-01 --out data/
+```
+
+The command reads Coinbase Exchange's public candles, which need no key. `--granularity` is `1d` or `1h`. It asks for at most 300 periods at a time, pauses before each request, and tries again only when the server is busy (429) or failing (5xx).
+
+Run it again and it asks only for what's missing: what comes after the last bar, and anything earlier than it has asked about before. A period that hasn't ended is never stored. `--end` stops before a given day; bars a file already has stay in it.
+
+The download stays in the code for those who have Coinbase's consent. None of its data is in this repository, and no result here is computed from it.
 
 ### Coin Metrics, one price a day
 
-```sh
-uv run evbt data fetch coinmetrics --products BTC-USD,ETH-USD,LTC-USD,BCH-USD --start 2016-01-01 --out data/
-```
-
-This reads `PriceUSD` from Coin Metrics' community API, which needs no key. It asks at most 10 times in 6 seconds and takes `--end` like the Coinbase download. Each run replaces the whole file, so corrections to past prices arrive with it. If the answer has fewer bars than the file, the file is kept.
+`evbt data fetch coinmetrics`, the command under [Get prices](#get-prices), reads `PriceUSD` from Coin Metrics' community API. It asks at most 10 times in 6 seconds. `--end` stops before a given day; days a file already has stay in it. Each run replaces the whole file, so corrections to past prices arrive with it. If the answer has fewer bars than the file, the file is kept.
 
 - **One price a day.** `open`, `high`, `low` and `close` are all the price at the end of the day. A bar can't show what happened within the day, and an order decided at one midnight trades at the price of the next. A run records such a fill at the bar's opening time, but the price is the one from the bar's end, a day later.
 - **No volume with the price.** It is `NaN`, so `max_participation` can't be used with these prices. A cost that depends on volume can use [dollar volume](#dollar-volume), downloaded on its own.
