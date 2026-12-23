@@ -1,6 +1,7 @@
 """The command line, and how it picks up commands from other modules."""
 
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -8,6 +9,7 @@ import typer
 from typer.testing import CliRunner
 
 import evbt
+import evbt.cli
 from evbt.cli import build_app
 
 runner = CliRunner()
@@ -87,3 +89,20 @@ def test_a_module_that_exists_but_is_broken_is_not_hidden(
     add_module(monkeypatch, "evbt.eval.commands")
     with pytest.raises(AttributeError, match="register"):
         build_app()
+
+
+@pytest.mark.parametrize("below", ["", "folder"])
+def test_a_file_in_place_of_the_output_folder_is_refused_before_the_run(
+    below: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ran(*_: object, **__: object) -> None:
+        raise AssertionError("nothing should be run")
+
+    monkeypatch.setattr(evbt.cli, "run_to_folder", ran)
+    (taken := tmp_path / "taken").write_text("mine")
+    result = runner.invoke(
+        build_app(), ["run", "configs/tsmom_synthetic.yaml", "--out", str(taken / below)]
+    )
+    assert result.exit_code == 2
+    assert result.output == f"Error: {taken} is a file, so --out can't be a folder there\n"
+    assert taken.read_text() == "mine"
