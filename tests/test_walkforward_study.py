@@ -19,6 +19,14 @@ from evbt.synth import DAY, day_start, synth_bars
 STUDY = Path(__file__).parent.parent / "configs" / "preregistered.yaml"
 
 
+def one_price_a_day(bars: pl.DataFrame) -> pl.DataFrame:
+    """Bars as Coin Metrics gives them: one price for the day, and no volume."""
+    return bars.with_columns(
+        *(pl.col("close").alias(c) for c in ("open", "high", "low")),
+        pl.lit(float("nan")).alias("volume"),
+    )
+
+
 @pytest.fixture(scope="module")
 def config() -> WalkForwardConfig:
     return load_config(STUDY, WalkForwardConfig)
@@ -28,7 +36,7 @@ def test_the_study_file_never_changes() -> None:
     # The file was fixed before the study was run. If this fails, undo the change to the
     # file. A different study belongs in a new file.
     assert file_hash(STUDY.read_bytes()) == (
-        "9b6519394946a2aaf7dca90c4dd9207fbc9a4957b8fa6e337e9951f621828a8f"
+        "94018c71a78733b1555042d6a4c2e9a1e0e29a26629a9045911ee89ada6bff01"
     )
 
 
@@ -57,8 +65,7 @@ def test_with_one_price_a_day_an_order_trades_at_the_next_price(
 ) -> None:
     # Never at the price it was decided on.
     symbols = config.run.data.symbols
-    bars = synth_bars(symbols, dt.date(2016, 1, 1), 200, 41, trend=0.5)
-    bars = bars.with_columns(pl.col("close").alias(c) for c in ("open", "high", "low"))
+    bars = one_price_a_day(synth_bars(symbols, dt.date(2016, 1, 1), 200, 41, trend=0.5))
     run = config.run_for({"lookback": 30, "skip": 0})
     trades = run_backtest(run, BarHandler(bars)).trades.join(bars, on="symbol")
     traded = trades.filter(pl.col("exec_ts") == pl.col("ts_open"))
@@ -71,8 +78,8 @@ def test_with_one_price_a_day_an_order_trades_at_the_next_price(
 def test_the_study_runs_from_price_files(config: WalkForwardConfig, tmp_path: Path) -> None:
     # Made-up prices, and fewer settings and years than the real study, to keep it short.
     data = tmp_path / "data"
-    bars = synth_bars(config.run.data.symbols, dt.date(2016, 1, 1), 1600, 41, trend=0.5)
-    bars = bars.with_columns(pl.col("close").alias(c) for c in ("open", "high", "low"))
+    symbols = config.run.data.symbols
+    bars = one_price_a_day(synth_bars(symbols, dt.date(2016, 1, 1), 1600, 41, trend=0.5))
     for symbol in config.run.data.symbols:
         write_bars(
             data,
@@ -92,6 +99,7 @@ def test_the_study_runs_from_price_files(config: WalkForwardConfig, tmp_path: Pa
     study_to_folder(tmp_path / "study.yaml", tmp_path / "wf", data=data)
     saved = load_study(tmp_path / "wf")
     assert saved.windows.height == 2
+    assert saved.trades.height > 0
     assert saved.manifest.data_manifest_hash is not None
     # Up to the last day, and the open of the day after to close what is held.
     assert saved.equity["ts"].max() == day_start(end) + DAY

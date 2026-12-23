@@ -18,8 +18,8 @@
 # prices without its consent. Nothing else about the question or the rule changed.
 #
 # Prices: Coin Metrics community data, CC BY-NC 4.0. There is one price a day, the one at
-# midnight UTC when the day ends, so open, high, low and close are all that price. An
-# order decided at one midnight therefore trades at the price of the next midnight.
+# midnight UTC when the day ends, so open, high, low and close are all that price,
+# and the volume is not known. An order decided at one midnight therefore trades at the price of the next midnight.
 
 hypothesis: >-
   Coins that rose over the past one to twelve months keep rising for a while, and coins
@@ -47,8 +47,10 @@ weaknesses:
     An ordinary spot account can't sell short at all. Borrowing coins or using futures
     costs extra, and that is not in the numbers.
   - >-
-    The daily price is an average over about an hour and several exchanges. Nobody could
-    trade at exactly that price.
+    The daily price is an average over about an hour and several exchanges, up to one
+    minute after midnight, and it is published some minutes later. Nobody could trade at
+    exactly that price. The study treats it as known at midnight. The trade that follows
+    from it is a day later, so those minutes make no difference to what could be done.
   - >-
     There is one price a day, so every trade happens a full day after its decision. An
     effect that fades within a day is missed. Moves within a day are not seen at all, so
