@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # Clones the repository into a temporary folder and tries everything phase 2 promises there:
 # order books, fills that wait in a queue, and the comparison of the two ways to fill.
+# Every order book in it is made up, and nothing is downloaded but the packages.
 #
-#   scripts/check_phase2.sh             made-up order books only
-#   scripts/check_phase2.sh --recorded EXCHANGE SYMBOL DATE
-#                                       also downloads one recorded hour from Tardis and runs
-#                                       on it, for a market with a price step of 0.01. DATE is
-#                                       the first day of a month. Read the terms of Tardis and
-#                                       of the exchange first, see docs/data.md: some forbid it.
+#   scripts/check_phase2.sh             checks this copy
 #   scripts/check_phase2.sh --from X    clones X (a folder or an address) instead of this copy
 #
 # Only what is committed is checked. One line per step: PASS, FAIL or SKIP. The exit code is
@@ -18,14 +14,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/check_lib.sh
 . "$here/check_lib.sh"
 source_repo=$(dirname "$here")
-exchange='' symbol='' date=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --recorded)
-      exchange=${2:?--recorded needs an exchange} symbol=${3:?--recorded needs a symbol}
-      date=${4:?--recorded needs a date}; shift 3 ;;
     --from) source_repo=${2:?--from needs a folder or an address}; shift ;;
-    *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+    *) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
   esac
   shift
 done
@@ -98,17 +90,5 @@ for config in naive queue; do
     on_files "configs/obi_$config.yaml" made-up BTCUSD 2021-03-01 "runs/files-$config.yaml"
 done
 run_and_compare "a book from files" runs/files --data data/made-up
-
-if [ -n "$exchange" ]; then
-  step "download a recorded hour" uv run evbt data fetch tardis --exchange "$exchange" \
-    --symbol "$symbol" --date "$date" --types incremental_book_L2,trades --hours 1 --out data/l2
-  for config in naive queue; do
-    step "settings for it, $config fills" \
-      on_files "configs/obi_$config.yaml" "$exchange" "$symbol" "$date" "runs/real-$config.yaml"
-  done
-  run_and_compare "a recorded hour" runs/real --data data/l2
-else
-  skip "a recorded hour" "needs --recorded EXCHANGE SYMBOL DATE"
-fi
 
 finish

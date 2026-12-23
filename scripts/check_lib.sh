@@ -37,9 +37,13 @@ adds_up() {
 import sys
 from pathlib import Path
 from evbt.runs import read_manifest, read_tables
-from tests.support.checks import assert_adds_up
+from tests.support.checks import assert_adds_up, fills_at_rows
 
 folder = Path(sys.argv[1])
-assert_adds_up(read_tables(folder), read_manifest(folder / "manifest.json").config.initial_cash)
+config = read_manifest(folder / "manifest.json").config
+tables = read_tables(folder)
+if hasattr(config, "mode"):  # on an order book, fills come between two rows of the equity table
+    tables = fills_at_rows(tables)
+assert_adds_up(tables, config.initial_cash)
 PY
 }
