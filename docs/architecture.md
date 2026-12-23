@@ -11,9 +11,11 @@
 | `evbt/protocols.py` | What the parts promise each other: `DataHandler`, `Broker`, `Ledger`, `Context`, `Strategy` |
 | `evbt/schemas.py` | The columns of the price files and the output tables, and `RunManifest` |
 | `evbt/config.py` | Settings: `RunConfig` for a run, `WalkForwardConfig` for a study |
-| `evbt/strategy/base.py` | `BaseStrategy` to build on, and the `MomentContext` a strategy works through |
+| `evbt/strategy/base.py` | `BaseStrategy` and `TargetWeights` to build on, and the `MomentContext` a strategy works through |
 | `evbt/strategy/tsmom.py` | `TimeSeriesMomentum`, the reference strategy |
 | `evbt/risk/vol_target.py` | `vol_target_weights`: position sizes from volatility |
+| `evbt/strategy/risk_parity.py` | `RiskParity`: every asset for the same share of the risk |
+| `evbt/risk/parity.py` | `risk_parity_weights` and `scale_to_vol`: sizes for a portfolio as a whole |
 | `evbt/strategy/obi.py` | `OrderBookImbalance`: leans to the heavier side of an order book |
 | `evbt/strategy/build.py` | `build_strategy`: from settings to a strategy |
 | `evbt/synth.py` | `synth_bars` and `synth_book`: made-up prices and order books from a seed |

@@ -13,7 +13,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from evbt.config import CostConfig, RangeSlippage, TsmomConfig
+from evbt.config import CostConfig, RangeSlippage, RiskParityConfig, TsmomConfig
 from evbt.data.handler import BarHandler
 from evbt.engine import replay
 from evbt.events import OrderEvent
@@ -21,6 +21,7 @@ from evbt.execution.bar_broker import BarBroker
 from evbt.ledger import CashLedger
 from evbt.protocols import Context, DataHandler, Strategy
 from evbt.strategy.base import BaseStrategy
+from evbt.strategy.risk_parity import RiskParity
 from evbt.strategy.tsmom import TimeSeriesMomentum
 from evbt.synth import synth_bars
 
@@ -108,16 +109,23 @@ def assert_the_past_stays_the_same(
             assert getattr(before, name).equals(getattr(after, name)), f"{name} up to {ts}"
 
 
-def test_future_perturbation_does_not_change_past_decisions() -> None:
-    assert_the_past_stays_the_same(momentum)
+def parity(_: pl.DataFrame) -> Strategy:
+    config = RiskParityConfig(name="risk_parity", vol_window=20, rebalance_every=3)
+    return RiskParity(config, bars_per_year=365)
 
 
-def test_the_check_has_something_to_look_at() -> None:
-    original = decide(BARS, momentum)
+@pytest.mark.parametrize("make", [momentum, parity])
+def test_future_perturbation_does_not_change_past_decisions(make: MakeStrategy) -> None:
+    assert_the_past_stays_the_same(make)
+
+
+@pytest.mark.parametrize("make", [momentum, parity])
+def test_the_check_has_something_to_look_at(make: MakeStrategy) -> None:
+    original = decide(BARS, make)
     assert original.up_to(MOMENTS[0]).trades.height >= 5
     for earlier, later in pairwise(MOMENTS):
         assert original.up_to(later).trades.height > original.up_to(earlier).trades.height
-    scrambled = decide(scramble_after(BARS, MOMENTS[0], 0), momentum)
+    scrambled = decide(scramble_after(BARS, MOMENTS[0], 0), make)
     assert not scrambled.equity.equals(original.equity), "the noise does change what follows"
 
 

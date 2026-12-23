@@ -3,9 +3,10 @@
 from importlib import import_module
 from typing import Any, cast
 
-from evbt.config import ConfigError, CustomStrategyConfig, L2RunConfig, RunConfig
+from evbt.config import ConfigError, CustomStrategyConfig, L2RunConfig, RiskParityConfig, RunConfig
 from evbt.protocols import L2Strategy, Strategy
 from evbt.strategy.obi import OrderBookImbalance
+from evbt.strategy.risk_parity import RiskParity
 from evbt.strategy.tsmom import TimeSeriesMomentum
 
 
@@ -18,6 +19,8 @@ def build_strategy(config: RunConfig) -> Strategy:
     settings = config.strategy
     if isinstance(settings, CustomStrategyConfig):
         return cast(Strategy, _custom(settings))
+    if isinstance(settings, RiskParityConfig):
+        return RiskParity(settings, bars_per_year=config.bars_per_year)
     return TimeSeriesMomentum(settings, bars_per_year=config.bars_per_year)
 
 
