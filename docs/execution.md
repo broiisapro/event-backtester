@@ -183,6 +183,20 @@ With `"cpp"` it gives the C++ versions. The broker and the books belong together
 
 It isn't more because every message still passes through Python once, and in a whole run the strategy, the account and the loop are Python either way. The numbers move by a few tenths from one count to the next.
 
+## Moving the price against yourself
+
+A large order uses up what others offer, so it trades at worse and worse prices. `impact_cost` in `evbt/execution/impact.py` estimates that with the square-root rule:
+
+```
+cost as a share of the price = y × daily volatility × sqrt(order in USD / daily volume in USD)
+```
+
+An order for 1,000,000 USD where 100,000,000 USD trade a day is 1 % of the day. With 4 % daily volatility and `y = 0.5` it costs 0.5 × 0.04 × √0.01 = 0.002, or 20 bps: **2,000 USD**. Four times the order costs twice as much per dollar, so **16,000 USD** in all.
+
+`past_market` looks up the volume and the volatility over the days before the order was sent. It never looks past that moment, and it raises an error if there aren't enough days yet or the bars are shorter than a day. A volume that is zero or not known is refused too: without one nobody can say what an order costs.
+
+**Runs don't charge this.** It's for working out how large an account can get before its own trading eats the gain. `y` isn't measured here. It's an assumption, so look at more than one value.
+
 ## Using it from Python
 
 ```python
@@ -203,7 +217,7 @@ This list is about runs on bars. The order book has [its own](#what-the-queue-mo
 - **Borrowing costs.** Shorting is free, and always possible. In reality someone lends the asset and charges for it.
 - **Funding and interest.** Cash earns nothing, and negative cash costs nothing.
 - **Margin.** Nothing limits how much an account borrows, and nobody steps in while it's losing. Only once equity is zero or less at the end of a moment does the engine close everything and stop trading, and by then it can be below zero. [Architecture](architecture.md#when-the-money-is-gone) has the rule.
-- **Your own effect on the price.** A large order pays the same per unit as a small one, and the next bar is the same whether you traded or not. `max_participation` only limits how much trades.
+- **Your own effect on the price.** A large order pays the same per unit as a small one, and the next bar is the same whether you traded or not. `max_participation` only limits how much trades. [`impact_cost`](#moving-the-price-against-yourself) estimates the effect outside a run.
 - **The queue, with bars.** A limit order fills as soon as the bar touches its limit. In a real market the orders ahead of it go first, and some touches wouldn't have filled it. So limit orders look better here than they are.
 - **What happened inside a bar.** Highs and lows have no time, so two limit orders on the same bar can both fill even if the price couldn't have reached them in that order.
 - **Assets that go to zero.** A price has to be above zero.
