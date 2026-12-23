@@ -19,7 +19,8 @@
 #
 # Prices: Coin Metrics community data, CC BY-NC 4.0. There is one price a day, the one at
 # midnight UTC when the day ends, so open, high, low and close are all that price,
-# and the volume is not known. An order decided at one midnight therefore trades at the price of the next midnight.
+# and the volume is not known. An order decided at one midnight therefore trades at the
+# price of the next midnight.
 
 hypothesis: >-
   Coins that rose over the past one to twelve months keep rising for a while, and coins
