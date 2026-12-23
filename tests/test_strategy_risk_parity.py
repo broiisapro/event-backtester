@@ -198,3 +198,4 @@ def test_the_portfolio_study_varies_only_the_window() -> None:
     registered = load_config(ROOT / "configs/preregistered.yaml", WalkForwardConfig)
     assert study.windows == registered.windows
     assert study.earlier_trials == len(registered.grid.settings())
+    assert study.capacity is not None
